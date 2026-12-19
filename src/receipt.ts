@@ -291,10 +291,10 @@ export function orderNoteText(receipt: TabReceipt): string {
   const networkWords = (count: number): string =>
     count === 1 ? "1 ad network" : `${count} ad networks`;
   if (sentCount === 0) {
-    return `Checkout Snitch stopped ${networkWords(stoppedCount)} from seeing this order.`;
+    return `Stopped ${networkWords(stoppedCount)} from seeing this order.`;
   }
   if (stoppedCount === 0) {
     return `This order was sent to ${networkWords(sentCount)}.`;
   }
-  return `Checkout Snitch stopped ${networkWords(stoppedCount)}; ${sentCount} still saw this order.`;
+  return `Stopped ${networkWords(stoppedCount)}; ${sentCount} still saw this order.`;
 }

@@ -34,7 +34,7 @@ export function popupView(
     ? "Off: Checkout Snitch only shows what is sent."
     : siteIsAllowed
       ? `${site} is allowed to send. Other shops are stopped.`
-      : "Stops ad networks on checkout and order pages.";
+      : "Stops them on checkout and order pages.";
   return {
     stopIsOn: settings.stopIsOn,
     showOrderNote: settings.showOrderNote,

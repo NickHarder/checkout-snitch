@@ -143,9 +143,7 @@ describe("badge and note", () => {
         "Checkout Snitch: 2 ad networks tried to see your shopping on this tab. 1 stopped, 1 not.",
     });
     expect(badgeView(undefined).text).toBe("");
-    expect(orderNoteText(receipt)).toBe(
-      "Checkout Snitch stopped 1 ad network; 1 still saw this order.",
-    );
+    expect(orderNoteText(receipt)).toBe("Stopped 1 ad network; 1 still saw this order.");
     expect(hasPurchase(receipt)).toBe(true);
   });
 
@@ -157,9 +155,7 @@ describe("badge and note", () => {
         entry(bareEvent("google-ads", "purchase"), "stopped"),
       ],
     };
-    expect(orderNoteText(stopped)).toBe(
-      "Checkout Snitch stopped 2 ad networks from seeing this order.",
-    );
+    expect(orderNoteText(stopped)).toBe("Stopped 2 ad networks from seeing this order.");
     const sent: TabReceipt = { site: "s", entries: [entry(META_PURCHASE, "sent")] };
     expect(orderNoteText(sent)).toBe("This order was sent to 1 ad network.");
   });
@@ -209,7 +205,7 @@ describe("the popup's view", () => {
     const view = popupView(settingsFrom({}), "shop.example", receipt);
     expect(view.tabHeading).toBe("On shop.example");
     expect(view.cards).toHaveLength(1);
-    expect(view.switchNote).toBe("Stops ad networks on checkout and order pages.");
+    expect(view.switchNote).toBe("Stops them on checkout and order pages.");
   });
 
   it("shows no cards from another site's receipt, and says when the site is allowed or stopping is off", () => {
