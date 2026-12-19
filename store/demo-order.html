@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Order confirmed · Fernhill Goods</title>
+    <!--
+      A made-up shop's order-confirmation page, for the end-to-end test and the store images. No
+      real shop's name, look or product. On load it sends the purchase to four ad networks the way
+      their own tags do: Meta by sendBeacon form, TikTok by JSON, Google Ads by image, Pinterest
+      by image, each with the order, the items and a hashed email (of sam@example.com).
+    -->
+    <style>
+      body { margin: 0; font: 16px/1.5 Georgia, "Times New Roman", serif; color: #2b2b2b; background: #fbfaf7; }
+      .top { display: flex; justify-content: space-between; align-items: center; padding: 18px 40px; border-bottom: 1px solid #e6e1d6; }
+      .logo { font: 700 22px/1 Georgia, serif; letter-spacing: 0.04em; color: #3d5a3a; }
+      .nav { display: flex; gap: 24px; font: 14px system-ui, sans-serif; color: #555; }
+      main { max-width: 760px; margin: 40px auto; padding: 0 40px; }
+      .tick { width: 44px; height: 44px; border-radius: 50%; background: #3d5a3a; color: #fff; display: grid; place-items: center; font: 700 22px system-ui, sans-serif; }
+      h1 { font-size: 30px; margin: 16px 0 4px; }
+      .sub { color: #666; margin: 0 0 28px; font-family: system-ui, sans-serif; font-size: 15px; }
+      .box { background: #fff; border: 1px solid #e6e1d6; border-radius: 8px; padding: 20px 24px; font-family: system-ui, sans-serif; font-size: 15px; }
+      .row { display: flex; justify-content: space-between; padding: 8px 0; }
+      .row + .row { border-top: 1px solid #f0ece3; }
+      .thumb { display: inline-block; width: 36px; height: 36px; border-radius: 6px; vertical-align: middle; margin-right: 12px; }
+      .total { font-weight: 700; font-size: 17px; }
+      .ship { margin-top: 20px; color: #555; font-family: system-ui, sans-serif; font-size: 14px; }
+    </style>
+  </head>
+  <body>
+    <div class="top">
+      <span class="logo">FERNHILL GOODS</span>
+      <span class="nav"><span>Kitchen</span><span>Linen</span><span>Garden</span><span>Account</span></span>
+    </div>
+    <main>
+      <div class="tick" aria-hidden="true">✓</div>
+      <h1>Thanks, Sam. Your order is confirmed.</h1>
+      <p class="sub">Order #10432 · A receipt is on its way to sam@example.com</p>
+      <div class="box">
+        <div class="row"><span><span class="thumb" style="background:#6f8fb3"></span>Blue mug</span><span>$18.00</span></div>
+        <div class="row"><span><span class="thumb" style="background:#d9c7a3"></span>Tea towel</span><span>$16.00</span></div>
+        <div class="row"><span>Shipping</span><span>$7.99</span></div>
+        <div class="row total"><span>Total</span><span>$41.99</span></div>
+      </div>
+      <p class="ship">Arriving Tuesday, December 23 · Sent to 12 Elm Row, Springfield</p>
+    </main>
+    <script>
+      const hashedEmail = "cd25a6171969f2a3c6e35c7667e3908ef1bd2424241db04411a0eec454ca6c16";
+      const contents = [
+        { id: "MUG-1", title: "Blue mug", quantity: 1 },
+        { id: "TOWEL-2", title: "Tea towel", quantity: 1 },
+      ];
+      navigator.sendBeacon(
+        "https://www.facebook.com/tr/",
+        new URLSearchParams({
+          id: "100200300",
+          ev: "Purchase",
+          "cd[value]": "41.99",
+          "cd[currency]": "USD",
+          "cd[contents]": JSON.stringify(contents),
+          "cd[num_items]": "2",
+          "cd[order_id]": "10432",
+          "ud[em]": hashedEmail,
+        }),
+      );
+      fetch("https://analytics.tiktok.com/api/v2/pixel", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          event: "CompletePayment",
+          properties: {
+            value: 41.99,
+            currency: "USD",
+            order_id: "10432",
+            contents: contents.map((item) => ({ content_id: item.id, content_name: item.title, quantity: 1 })),
+          },
+          context: { user: { email: hashedEmail } },
+        }),
+      }).catch(() => {});
+      new Image().src =
+        "https://www.googleadservices.com/pagead/conversion/987654321/?" +
+        new URLSearchParams({ value: "41.99", currency_code: "USD", oid: "10432", em: `tv.1~em.${hashedEmail}` });
+      new Image().src =
+        "https://ct.pinterest.com/v3/?" +
+        new URLSearchParams({
+          tid: "2612345678901",
+          event: "checkout",
+          ed: JSON.stringify({
+            value: 41.99,
+            currency: "USD",
+            order_id: "10432",
+            order_quantity: 2,
+            line_items: contents.map((item) => ({ product_id: item.id, product_name: item.title })),
+          }),
+          pd: JSON.stringify({ em: [hashedEmail] }),
+        });
+    </script>
+  </body>
+</html>

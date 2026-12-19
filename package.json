@@ -1,0 +1,27 @@
+{
+  "name": "checkout-snitch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A Chrome extension that shows what your checkout tells Meta, TikTok and Google, and stops it. Nothing leaves your browser.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "build": "node tools/build-extension.ts",
+    "e2e": "npm run --silent build && vitest run --config tests/vitest.e2e.config.ts",
+    "package": "npm run --silent build && node tools/package-extension.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.15",
+    "@types/chrome": "0.3.10",
+    "@types/node": "^26.6.4",
+    "axe-core": "^4.14.1",
+    "happy-dom": "^21.0.4",
+    "playwright": "1.63.0",
+    "rolldown": "1.2.18",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.3"
+  }
+}

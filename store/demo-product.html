@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Blue mug · Fernhill Goods</title>
+    <!--
+      A made-up shop's product page, for the end-to-end test. Not a checkout, so Checkout Snitch
+      reads what it sends and stops nothing: Meta hears a product view and, on load, an add to cart.
+    -->
+    <style>
+      body { margin: 0; font: 16px/1.5 Georgia, serif; color: #2b2b2b; background: #fbfaf7; }
+      main { max-width: 760px; margin: 40px auto; padding: 0 40px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Blue mug</h1>
+      <p>$18.00</p>
+      <button type="button">Add to cart</button>
+    </main>
+    <script>
+      for (const eventName of ["ViewContent", "AddToCart"]) {
+        new Image().src =
+          "https://www.facebook.com/tr/?" +
+          new URLSearchParams({
+            id: "100200300",
+            ev: eventName,
+            "cd[content_ids]": '["MUG-1"]',
+            "cd[content_name]": "Blue mug",
+            "cd[value]": "18.00",
+            "cd[currency]": "USD",
+          });
+      }
+    </script>
+  </body>
+</html>

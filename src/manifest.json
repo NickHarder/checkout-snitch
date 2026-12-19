@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Checkout Snitch",
+  "version": "0.1.0",
+  "description": "Shows what your checkout tells Meta, TikTok and Google, and stops it. Nothing leaves your browser.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": ["webRequest", "declarativeNetRequest", "webNavigation", "scripting", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Checkout Snitch",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "minimum_chrome_version": "116"
+}

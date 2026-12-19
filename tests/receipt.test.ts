@@ -1,0 +1,230 @@
+/**
+ * The receipt's words, the badge, the order-page note, past receipts and the popup's view, from
+ * events as the readers return them.
+ */
+import { describe, expect, it } from "vitest";
+
+import type { AdEvent } from "../src/ad-event.ts";
+import { pastReceiptOf, pastReceiptsFrom, pastReceiptsWith } from "../src/past-receipts.ts";
+import { popupView } from "../src/popup-view.ts";
+import {
+  badgeView,
+  type DeliveryStatus,
+  hasPurchase,
+  joinedWords,
+  linesOfEvents,
+  moneyText,
+  networkSummaries,
+  orderNoteText,
+  type ReceiptEntry,
+  receiptWithEntry,
+  receiptWithStatus,
+  type TabReceipt,
+} from "../src/receipt.ts";
+import { settingsFrom } from "../src/settings.ts";
+
+/** A Meta purchase of two named items with a hashed email. */
+const META_PURCHASE: AdEvent = {
+  networkId: "meta",
+  eventName: "Purchase",
+  step: "purchase",
+  value: 41.99,
+  currency: "USD",
+  items: [{ name: "Blue mug" }, { name: "Tea towel" }],
+  orderId: "10432",
+  personalFields: [{ field: "email", isHashed: true }],
+};
+
+/** Build an entry. */
+function entry(
+  event: AdEvent,
+  status: DeliveryStatus,
+  requestId = `${event.networkId}-${event.step}`,
+): ReceiptEntry {
+  return { requestId, timeMilliseconds: 1, event, status };
+}
+
+/** Build a bare event of a network and step. */
+function bareEvent(networkId: AdEvent["networkId"], step: AdEvent["step"]): AdEvent {
+  return { networkId, eventName: step, step, items: [], personalFields: [] };
+}
+
+describe("the receipt's lines", () => {
+  it("says what a purchase told a network, in plain words", () => {
+    expect(
+      linesOfEvents([META_PURCHASE, bareEvent("meta", "checkout"), bareEvent("meta", "cart")]),
+    ).toEqual([
+      "Purchase · $41.99",
+      "Also: started checkout and added to cart",
+      "2 items: Blue mug, Tea towel",
+      "Order number 10432",
+      "Your email, scrambled",
+    ]);
+  });
+
+  it("counts product codes when no names were sent, and names fields sent as written", () => {
+    const event: AdEvent = {
+      ...bareEvent("tiktok", "cart"),
+      items: [{ id: "A" }, { id: "B" }, { id: "C" }],
+      personalFields: [
+        { field: "email", isHashed: false },
+        { field: "phone", isHashed: true },
+      ],
+    };
+    expect(linesOfEvents([event])).toEqual([
+      "Added to cart",
+      "3 items, by product code",
+      "Your phone number, scrambled. Your email, as written",
+    ]);
+  });
+
+  it("writes money in its currency, or bare when the currency is unknown or invalid", () => {
+    expect(moneyText(1234.5, "EUR")).toBe("€1,234.50");
+    expect(moneyText(12, undefined)).toBe("12");
+    expect(moneyText(12, "ZZZ").replace(/\s/g, " ")).toBe("ZZZ 12.00");
+  });
+
+  it("joins words as a shopper would", () => {
+    expect(joinedWords([])).toBe("");
+    expect(joinedWords(["a"])).toBe("a");
+    expect(joinedWords(["a", "b", "c"])).toBe("a, b and c");
+  });
+});
+
+describe("statuses and summaries", () => {
+  it("never lets a later report undo a stop", () => {
+    const receipt: TabReceipt = {
+      site: "shop.example",
+      entries: [entry(META_PURCHASE, "sending", "r1")],
+    };
+    const stopped = receiptWithStatus(receipt, "r1", "stopped");
+    expect(receiptWithStatus(stopped, "r1", "sent").entries[0]?.status).toBe("stopped");
+  });
+
+  it("starts a new receipt when the site changes", () => {
+    const first = receiptWithEntry(undefined, "a.example", entry(META_PURCHASE, "sent"));
+    const withPast: TabReceipt = { ...first, pastReceiptId: "p1" };
+    expect(
+      receiptWithEntry(withPast, "a.example", entry(META_PURCHASE, "sent")).pastReceiptId,
+    ).toBe("p1");
+    const second = receiptWithEntry(withPast, "b.example", entry(META_PURCHASE, "sent"));
+    expect(second.entries).toHaveLength(1);
+    expect(second.pastReceiptId).toBeUndefined();
+  });
+
+  it("labels a network by what happened to all its requests, most revealing networks first", () => {
+    const summaries = networkSummaries([
+      entry(bareEvent("tiktok", "cart"), "sent"),
+      entry(META_PURCHASE, "stopped", "a"),
+      entry(bareEvent("meta", "visit"), "sent", "b"),
+      entry(bareEvent("reddit", "purchase"), "sending"),
+    ]);
+    expect(summaries.map((summary) => [summary.displayName, summary.statusLabel])).toEqual([
+      ["Meta", "Partly stopped"],
+      ["Reddit", "Sending"],
+      ["TikTok", "Sent"],
+    ]);
+  });
+});
+
+describe("badge and note", () => {
+  it("counts networks told about buying, not about browsing", () => {
+    const receipt: TabReceipt = {
+      site: "shop.example",
+      entries: [
+        entry(META_PURCHASE, "stopped"),
+        entry(bareEvent("tiktok", "checkout"), "sent"),
+        entry(bareEvent("pinterest", "visit"), "sent"),
+      ],
+    };
+    expect(badgeView(receipt)).toEqual({
+      text: "2",
+      title:
+        "Checkout Snitch: 2 ad networks tried to see your shopping on this tab. 1 stopped, 1 not.",
+    });
+    expect(badgeView(undefined).text).toBe("");
+    expect(orderNoteText(receipt)).toBe(
+      "Checkout Snitch stopped 1 ad network; 1 still saw this order.",
+    );
+    expect(hasPurchase(receipt)).toBe(true);
+  });
+
+  it("says all were stopped, or all were sent", () => {
+    const stopped: TabReceipt = {
+      site: "s",
+      entries: [
+        entry(META_PURCHASE, "stopped"),
+        entry(bareEvent("google-ads", "purchase"), "stopped"),
+      ],
+    };
+    expect(orderNoteText(stopped)).toBe(
+      "Checkout Snitch stopped 2 ad networks from seeing this order.",
+    );
+    const sent: TabReceipt = { site: "s", entries: [entry(META_PURCHASE, "sent")] };
+    expect(orderNoteText(sent)).toBe("This order was sent to 1 ad network.");
+  });
+});
+
+describe("past receipts", () => {
+  const receipt: TabReceipt = { site: "shop.example", entries: [entry(META_PURCHASE, "stopped")] };
+  const dayMilliseconds = 24 * 60 * 60 * 1000;
+
+  it("keeps the total and each network's lines", () => {
+    const past = pastReceiptOf("p1", receipt, 1000);
+    expect(past.totalText).toBe("$41.99");
+    expect(past.networks[0]?.lines[0]).toBe("Purchase · $41.99");
+  });
+
+  it("replaces by id keeping the first time, drops ones older than 30 days, keeps 50", () => {
+    const old = pastReceiptOf("old", receipt, 0);
+    const first = pastReceiptOf("p1", receipt, 40 * dayMilliseconds);
+    const listed = pastReceiptsWith(
+      [first, old],
+      pastReceiptOf("p1", receipt, 41 * dayMilliseconds),
+      41 * dayMilliseconds,
+    );
+    expect(listed.map((past) => [past.id, past.timeMilliseconds])).toEqual([
+      ["p1", 40 * dayMilliseconds],
+    ]);
+    let many: ReturnType<typeof pastReceiptsWith> = [];
+    for (let index = 0; index < 60; index += 1) {
+      many = pastReceiptsWith(many, pastReceiptOf(`r${index}`, receipt, index), 60);
+    }
+    expect(many).toHaveLength(50);
+    expect(many[0]?.id).toBe("r59");
+  });
+
+  it("drops malformed stored receipts", () => {
+    expect(pastReceiptsFrom("nope")).toEqual([]);
+    expect(
+      pastReceiptsFrom([{ id: 1 }, pastReceiptOf("ok", receipt, 1)]).map((past) => past.id),
+    ).toEqual(["ok"]);
+  });
+});
+
+describe("the popup's view", () => {
+  const receipt: TabReceipt = { site: "shop.example", entries: [entry(META_PURCHASE, "stopped")] };
+
+  it("shows this site's cards and says what the switch does", () => {
+    const view = popupView(settingsFrom({}), "shop.example", receipt);
+    expect(view.tabHeading).toBe("On shop.example");
+    expect(view.cards).toHaveLength(1);
+    expect(view.switchNote).toBe("Stops ad networks on checkout and order pages.");
+  });
+
+  it("shows no cards from another site's receipt, and says when the site is allowed or stopping is off", () => {
+    expect(popupView(settingsFrom({}), "other.example", receipt).cards).toEqual([]);
+    const allowed = popupView(
+      settingsFrom({ allowedSites: ["shop.example"] }),
+      "checkout.shop.example",
+      receipt,
+    );
+    expect(allowed.isSiteAllowed).toBe(true);
+    expect(allowed.switchNote).toBe(
+      "checkout.shop.example is allowed to send. Other shops are stopped.",
+    );
+    expect(popupView(settingsFrom({ stopIsOn: false }), "", undefined).switchNote).toBe(
+      "Off: Checkout Snitch only shows what is sent.",
+    );
+  });
+});
