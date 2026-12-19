@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Checkout Snitch</title>
+  <!-- The family's icon: a 96-pixel rounded square in the deep accent, centred in 128, a white glyph
+       and one bright mark. Here a receipt with a torn edge; its last line runs out past the edge
+       in pink and is cut: the order's details leaving, stopped. -->
+  <rect x="16" y="16" width="96" height="96" rx="22" fill="#8e1f57"/>
+  <path d="M38 36 Q38 30 44 30 L80 30 Q86 30 86 36 L86 96 L80 91 L74 96 L68 91 L62 96 L56 91 L50 96 L44 91 L38 96 Z" fill="#ffffff"/>
+  <line x1="47" y1="45" x2="77" y2="45" stroke="#8e1f57" stroke-width="6" stroke-linecap="round"/>
+  <line x1="47" y1="58" x2="69" y2="58" stroke="#8e1f57" stroke-width="6" stroke-linecap="round"/>
+  <line x1="47" y1="72" x2="80" y2="72" stroke="#f6a6c9" stroke-width="7" stroke-linecap="round"/>
+  <line x1="90" y1="70" x2="98" y2="66" stroke="#f6a6c9" stroke-width="7" stroke-linecap="round"/>
+</svg>

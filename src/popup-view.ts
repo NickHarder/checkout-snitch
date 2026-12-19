@@ -1,0 +1,48 @@
+/**
+ * What the popup says, from the settings, the current tab's site and its receipt: the stop switch,
+ * one card per network told something on this tab, the empty state, and whether this site is
+ * allowed to send.
+ */
+import { type NetworkSummary, networkSummaries, type TabReceipt } from "./receipt.ts";
+import { isSiteAllowed, type Settings } from "./settings.ts";
+
+/** The popup, as its script draws it. */
+export interface PopupView {
+  readonly stopIsOn: boolean;
+  readonly showOrderNote: boolean;
+  /** The tab's site, or "" on a page that is not a website (a new tab, settings). */
+  readonly site: string;
+  readonly isSiteAllowed: boolean;
+  /** "On shop.example" or "On this page". */
+  readonly tabHeading: string;
+  readonly cards: readonly NetworkSummary[];
+  /** Said when there are no cards. */
+  readonly emptyText: string;
+  /** One line under the switch, about what it does right now. */
+  readonly switchNote: string;
+}
+
+/** Say what the popup shows. */
+export function popupView(
+  settings: Settings,
+  site: string,
+  receipt: TabReceipt | undefined,
+): PopupView {
+  const siteIsAllowed = site !== "" && isSiteAllowed(site, settings.allowedSites);
+  const entries = receipt !== undefined && receipt.site === site ? receipt.entries : [];
+  const switchNote = !settings.stopIsOn
+    ? "Off: Checkout Snitch only shows what is sent."
+    : siteIsAllowed
+      ? `${site} is allowed to send. Other shops are stopped.`
+      : "Stops them on checkout and order pages.";
+  return {
+    stopIsOn: settings.stopIsOn,
+    showOrderNote: settings.showOrderNote,
+    site,
+    isSiteAllowed: siteIsAllowed,
+    tabHeading: site === "" ? "On this page" : `On ${site}`,
+    cards: networkSummaries(entries),
+    emptyText: "Nothing sent to ad networks from this tab.",
+    switchNote,
+  };
+}

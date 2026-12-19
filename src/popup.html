@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Checkout Snitch</title>
+    <style>
+      /* The extension family's tokens: cream and ink, Checkout Snitch's raspberry, pink on the dark ground. */
+      :root {
+        --ground: #f5f1e8;
+        --card: #ffffff;
+        --ink: #1f2430;
+        --muted: #666a76;
+        --hairline: #e4ded1;
+        --accent: #8e1f57;
+        --on-accent: #ffffff;
+        /* Words in the accent: raspberry on cream; the bright pink is never used for words. */
+        --accent-text: #8e1f57;
+        color-scheme: light dark;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --ground: #141a28;
+          --card: #1c2334;
+          --ink: #f5f1e8;
+          --muted: #a9adb8;
+          --hairline: #2a3142;
+          --accent: #f6a6c9;
+          --on-accent: #141a28;
+          --accent-text: #f5f1e8;
+        }
+      }
+      body {
+        font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+        margin: 0;
+        width: 320px;
+        color: var(--ink);
+        background: var(--ground);
+      }
+      section {
+        padding: 12px 16px;
+      }
+      section + section {
+        border-top: 1px solid var(--hairline);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--hairline);
+      }
+      .brand img {
+        display: block;
+      }
+      h1 {
+        font-size: 15px;
+        font-weight: 700;
+        margin: 0;
+      }
+      h2 {
+        font-size: 13px;
+        margin: 0 0 8px;
+      }
+      p {
+        margin: 0.25rem 0;
+      }
+      .note,
+      .empty {
+        color: var(--muted);
+      }
+      .switch-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        font-weight: 600;
+      }
+      .switch-row + .switch-row {
+        margin-top: 8px;
+      }
+      .switch-row.quiet {
+        font-weight: 400;
+      }
+      button {
+        font: inherit;
+        padding: 0.3rem 0.75rem;
+        border-radius: 1rem;
+        border: 1px solid var(--accent);
+        background: transparent;
+        color: var(--ink);
+        cursor: pointer;
+      }
+      button[role="switch"] {
+        min-width: 4rem;
+        flex: none;
+      }
+      button[role="switch"][aria-checked="true"] {
+        background: var(--accent);
+        color: var(--on-accent);
+        font-weight: 600;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid var(--ink);
+        outline-offset: 2px;
+      }
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--hairline);
+        border-radius: 8px;
+        padding: 8px 10px;
+      }
+      .card + .card {
+        margin-top: 8px;
+      }
+      .card-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 2px;
+      }
+      .network {
+        font-weight: 700;
+      }
+      .status {
+        font-size: 12px;
+        font-weight: 600;
+        padding: 1px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--accent);
+        white-space: nowrap;
+      }
+      .status.stopped {
+        background: var(--accent);
+        color: var(--on-accent);
+      }
+      .status.stopped::before {
+        content: "✓ ";
+      }
+      .status.sent::before {
+        content: "↗ ";
+      }
+      .line {
+        display: block;
+      }
+      .line.headline {
+        font-weight: 600;
+      }
+      .line.personal {
+        color: var(--accent-text);
+        font-weight: 600;
+      }
+      .limit {
+        margin-top: 10px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        padding: 10px 16px 14px;
+        border-top: 1px solid var(--hairline);
+        font-size: 12px;
+      }
+      footer a {
+        color: var(--muted);
+      }
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      [hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="brand">
+      <img src="icons/icon-32.png" alt="" width="20" height="20" />
+      <h1>Checkout Snitch</h1>
+    </header>
+    <main>
+      <section aria-label="Stop switch">
+        <div class="switch-row">
+          <span id="stop-label">Stop ad networks at checkout</span>
+          <button type="button" role="switch" aria-checked="true" aria-labelledby="stop-label" id="stop-switch">On</button>
+        </div>
+        <p class="note" id="switch-note"></p>
+      </section>
+      <section aria-labelledby="tab-heading">
+        <h2 id="tab-heading">On this page</h2>
+        <ul id="cards"></ul>
+        <p class="empty" id="empty" hidden></p>
+        <p class="limit">Shops can also send this from their own servers, which no extension can see.</p>
+      </section>
+      <section aria-label="This site">
+        <div class="switch-row quiet" id="allow-row" hidden>
+          <span id="allow-label">Allow this site to send</span>
+          <button type="button" role="switch" aria-checked="false" aria-labelledby="allow-label" id="allow-switch">Off</button>
+        </div>
+        <div class="switch-row quiet">
+          <span id="note-label">Show a note on order pages</span>
+          <button type="button" role="switch" aria-checked="true" aria-labelledby="note-label" id="note-switch">On</button>
+        </div>
+      </section>
+      <p class="visually-hidden" role="status" id="said"></p>
+    </main>
+    <footer>
+      <a href="receipts.html" target="_blank" rel="noopener">Past receipts</a>
+      <a href="welcome.html" target="_blank" rel="noopener">How it works</a>
+      <a href="privacy.html" target="_blank" rel="noopener">Privacy</a>
+      <a href="https://nickharder.github.io/plot-armor-site/support.html#checkout-snitch" target="_blank" rel="noopener">Report a problem</a>
+    </footer>
+    <script src="popup.js"></script>
+  </body>
+</html>

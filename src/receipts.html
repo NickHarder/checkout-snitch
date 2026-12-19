@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Past receipts · Checkout Snitch</title>
+    <link rel="stylesheet" href="page-style.css" />
+    <style>
+      .receipt {
+        background: var(--card);
+        border: 1px solid var(--hairline);
+        border-radius: 10px;
+        margin: 0 0 10px;
+      }
+      .receipt summary {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 4px 12px;
+        padding: 12px 16px;
+        cursor: pointer;
+      }
+      .receipt summary:focus-visible {
+        outline: 3px solid var(--ink);
+        outline-offset: 2px;
+      }
+      .shop {
+        font-weight: 700;
+      }
+      .when,
+      .empty,
+      .limit {
+        color: var(--muted);
+      }
+      .total {
+        font-weight: 600;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        flex-basis: 100%;
+      }
+      .chip {
+        font-size: 0.8rem;
+        font-weight: 600;
+        padding: 0 8px;
+        border-radius: 999px;
+        border: 1px solid var(--button);
+      }
+      .chip.stopped {
+        background: var(--button);
+        color: var(--on-button);
+      }
+      .chip.stopped::before {
+        content: "✓ ";
+      }
+      .chip.sent::before {
+        content: "↗ ";
+      }
+      .networks {
+        margin: 0;
+        padding: 0 16px 12px;
+        list-style: none;
+      }
+      .networks li {
+        padding: 8px 0;
+        border-top: 1px solid var(--hairline);
+      }
+      .networks .line {
+        display: block;
+      }
+      .networks .name {
+        font-weight: 700;
+      }
+      .forget-row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        margin-top: 1.5rem;
+      }
+      button {
+        font: inherit;
+        padding: 0.35rem 0.9rem;
+        border-radius: 1rem;
+        border: 1px solid var(--button);
+        background: transparent;
+        color: var(--ink);
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 3px solid var(--ink);
+        outline-offset: 2px;
+      }
+      [hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="icons/icon-128.png" alt="" />
+        <h1>Past receipts</h1>
+      </header>
+      <p class="lead">What each shop's checkout tried to tell ad networks, for the last 30 days.</p>
+      <div id="receipts"></div>
+      <p class="empty" id="empty" hidden>No receipts yet. They appear after you buy something on a shop that uses ad networks.</p>
+      <p class="limit">Shops can also send order details from their own servers, which no extension can see.</p>
+      <div class="forget-row" id="forget-row">
+        <button type="button" id="forget">Forget all receipts</button>
+        <button type="button" id="undo" hidden>Undo</button>
+        <span role="status" id="said"></span>
+      </div>
+    </main>
+    <script src="receipts.js"></script>
+  </body>
+</html>
