@@ -32,7 +32,15 @@ npm run typecheck && npm run lint && npm test
 npm run e2e         # build, then the extension in Chromium on a made-up shop
 npm run package     # checkout-snitch-<version>.zip for the Chrome Web Store
 node tools/make-icons.ts   # redraw the PNG icons from src/icons/*.svg
+node tools/make-store-images.ts    # store/images/: five screenshots and both promo tiles
+node tools/make-promo-videos.ts    # store/promo-*.mp4: the trailer, the wide cut and the short
 ```
+
+The store images and videos are drawn from the built extension on the made-up shop
+`store/demo-order.html`, in the family's shared frames (`tools/store-frames.ts`,
+`tools/promo-stage.ts`, `tools/promo-music.ts`), with Inter pinned in `store/fonts/` (SIL Open Font
+License). The listing, permission justifications and privacy answers are in
+[`docs/store/listing.md`](docs/store/listing.md).
 
 ## Layout
 
