@@ -1,0 +1,22 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+.DS_Store
+# Eval reports from `make evals` (the committed record is evals/baseline.json)
+evals/out/
+# The TypeScript layer's packages, which `make bootstrap` installs from package-lock.json
+node_modules/
+# Personal, per-machine agent settings
+.claude/settings.local.json
+# The gate's working files on this machine: the MCP budget's last run, which the next run compares with
+.gate/
+
+# The built extension: npm run build writes it.
+dist/
+*.zip
