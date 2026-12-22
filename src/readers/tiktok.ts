@@ -40,7 +40,7 @@ export function isTikTokPixelAddress(address: string): boolean {
   const url = safeUrl(address);
   return (
     url !== null &&
-    url.hostname === "analytics.tiktok.com" &&
+    /^analytics(?:-sg)?\.tiktok\.com$|^analytics-ipv6\.tiktokw\.us$/.test(url.hostname) &&
     /^\/api\/v2\/(?:shopify_)?pixel(?:\/(?!inter|perf)|$)/.test(url.pathname)
   );
 }

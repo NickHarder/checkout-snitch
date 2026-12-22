@@ -20,6 +20,7 @@ import {
   hasPurchase,
   joinedWords,
   linesOfEvents,
+  MOST_ENTRIES_PER_TAB,
   moneyText,
   networkSummaries,
   orderNoteText,
@@ -69,6 +70,19 @@ function shopPage(pageNumber: number): SendingPage {
 function bareEvent(networkId: AdEvent["networkId"], step: AdEvent["step"]): AdEvent {
   return { networkId, eventName: step, step, items: [], personalFields: [] };
 }
+
+describe("a page that never stops sending", () => {
+  it("cannot push its own order off the receipt", () => {
+    const page = { site: "shop.example", documentId: "a" };
+    let receipt = receiptWithEntry(undefined, page, entry(META_PURCHASE, "stopped"));
+    for (let visit = 0; visit < MOST_ENTRIES_PER_TAB + 20; visit += 1) {
+      const event: AdEvent = { ...META_PURCHASE, eventName: "PageView", step: "visit" };
+      receipt = receiptWithEntry(receipt, page, entry(event, "sent", `visit-${visit}`));
+    }
+    expect(receipt.entries).toHaveLength(MOST_ENTRIES_PER_TAB);
+    expect(hasPurchase(receipt)).toBe(true);
+  });
+});
 
 describe("the receipt's lines", () => {
   it("says what a purchase told a network, in plain words", () => {

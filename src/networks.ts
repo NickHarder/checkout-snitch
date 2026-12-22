@@ -46,7 +46,11 @@ export const AD_NETWORKS: readonly AdNetwork[] = [
   },
   {
     id: "tiktok",
-    matchPatterns: ["*://analytics.tiktok.com/*"],
+    matchPatterns: [
+      "*://analytics.tiktok.com/*",
+      "*://analytics-sg.tiktok.com/*",
+      "*://analytics-ipv6.tiktokw.us/*",
+    ],
     collectionHosts: [
       "analytics.tiktok.com",
       "analytics-sg.tiktok.com",

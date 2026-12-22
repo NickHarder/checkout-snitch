@@ -53,6 +53,8 @@ const SMALL_PAGES: Readonly<Record<string, string>> = {
       <input name="cd[currency]" value="USD"><input name="cd[order_id]" value="F-1">
     </form><script>document.forms[0].submit()</script>`,
   "/checkouts/second": `<img src="https://www.facebook.com/tr/?ev=Purchase&cd[value]=9&cd[currency]=USD&cd[order_id]=S-2">`,
+  "/sandboxed": `<iframe sandbox="allow-scripts" srcdoc='<img
+    src="https://www.facebook.com/tr/?ev=Purchase&cd[value]=7&cd[currency]=USD&cd[order_id]=A-1">'></iframe>`,
   "/checkouts/leaving": `<script>addEventListener("pagehide", () => {
       navigator.sendBeacon("https://www.facebook.com/tr/?ev=PageView&late=1");
     })</script>`,
@@ -73,9 +75,14 @@ beforeAll(async () => {
   context = await chromium.launchPersistentContext(profileFolder, {
     channel: "chromium",
     locale: "en-US",
+    // Playwright turns off Chrome's instant back button, which shoppers have.
+    ignoreDefaultArgs: ["--disable-back-forward-cache"],
     args: [
       `--disable-extensions-except=${BUILT_EXTENSION_FOLDER}`,
       `--load-extension=${BUILT_EXTENSION_FOLDER}`,
+      // Playwright does not answer for a sandboxed frame; no test may reach a real network.
+      "--no-proxy-server",
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
     ],
   });
   await context.route("https://shop.example/**", async (route) => {
@@ -317,6 +324,38 @@ describe("Checkout Snitch, end to end", () => {
       .toBe(0);
     expect(deliveredCounts.size).toBe(0);
     await page.close();
+  });
+
+  it("lets a page send again after the back button brings it back from a checkout", async () => {
+    await startAfresh();
+    const page = await context.newPage();
+    await page.goto("https://shop.example/plain");
+    await page.goto("https://shop.example/checkouts/leaving");
+    // The page comes back whole, with no load for Playwright to wait for.
+    await page.goBack({ waitUntil: "commit" });
+    await expect
+      .poll(
+        () =>
+          worker.evaluate(
+            async () => (await chrome.declarativeNetRequest.getSessionRules()).length,
+          ),
+        { timeout: 5_000 },
+      )
+      .toBe(0);
+    await page.close();
+  });
+
+  it("lets an allowed shop send from a sandboxed frame too", async () => {
+    await startAfresh();
+    await worker.evaluate(() => chrome.storage.local.set({ allowedSites: ["shop.example"] }));
+    const page = await context.newPage();
+    const address = "https://shop.example/sandboxed";
+    await page.goto(address);
+    // Let through by the rules, then lost, since the test has no real network to reach.
+    const { popup } = await popupCards(await tabIdOf(address), "Didn't arrive", 1);
+    await popup.close();
+    await page.close();
+    await worker.evaluate(() => chrome.storage.local.set({ allowedSites: [] }));
   });
 
   it("saves a second order in one tab as its own receipt", async () => {

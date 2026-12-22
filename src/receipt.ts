@@ -42,7 +42,7 @@ export interface TabReceipt {
   readonly pastReceiptId?: string;
 }
 
-/** At most this many entries are kept per tab; the oldest go first. */
+/** At most this many entries are kept per tab; the oldest go first, browsing before buying. */
 export const MOST_ENTRIES_PER_TAB = 200;
 
 /** The words for each step, as the receipt's headline. */
@@ -143,7 +143,16 @@ export function receiptWithEntry(
     const laterEntries = receipt.entries.filter((past) => past.pageNumber > lastOrderPage);
     return { ...page, pageNumber, entries: [...laterEntries, placedEntry] };
   }
-  const entries = [...receipt.entries, placedEntry].slice(-MOST_ENTRIES_PER_TAB);
+  const entries = [...receipt.entries, placedEntry];
+  if (entries.length > MOST_ENTRIES_PER_TAB) {
+    // A page that goes on sending must not push its own order off the receipt.
+    const oldestBrowsingIndex = entries.findIndex((past) => !isAboutBuying(past));
+    const oldestLesserIndex = entries.findIndex((past) => past.event.step !== "purchase");
+    entries.splice(
+      oldestBrowsingIndex >= 0 ? oldestBrowsingIndex : Math.max(0, oldestLesserIndex),
+      1,
+    );
+  }
   return { ...receipt, ...page, pageNumber, entries };
 }
 

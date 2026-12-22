@@ -38,7 +38,13 @@ import {
   STOP_SWITCH_KEY,
   settingsFrom,
 } from "./settings.ts";
-import { checkoutTabRules, everywhereRules } from "./stop-rules.ts";
+import {
+  allowedTabRules,
+  checkoutTabRules,
+  everywhereRules,
+  type TabRule,
+  tabRuleOf,
+} from "./stop-rules.ts";
 import { openedBeforeKey, receiptKey } from "./tab-keys.ts";
 
 /** The family's raspberry, for the badge. */
@@ -60,13 +66,16 @@ function inOrder(work: () => Promise<void>): void {
   });
 }
 
-/** The settings as last read, so a navigation's stop rule never waits on storage twice. */
-let cachedSettings: Settings | undefined;
+/**
+ * The settings as last read, so a navigation's stop rule never waits on storage twice. The reading
+ * itself is kept, not its answer, so a change made meanwhile is never overwritten by an old answer.
+ */
+let settingsReading: Promise<Settings> | undefined;
 
 /** Read the settings, from memory once they have been read. */
-async function readSettings(): Promise<Settings> {
-  cachedSettings ??= settingsFrom(await chrome.storage.local.get(null));
-  return cachedSettings;
+function readSettings(): Promise<Settings> {
+  settingsReading ??= chrome.storage.local.get(null).then(settingsFrom);
+  return settingsReading;
 }
 
 /** Read a tab's receipt. */
@@ -144,42 +153,58 @@ async function readTab(tabId: number): Promise<chrome.tabs.Tab | undefined> {
 /** Tab-rule changes, one at a time, so two never pick the same new rule id. */
 let ruleQueue: Promise<void> = Promise.resolve();
 
-/** Put the stop rules on a tab, or take them off. */
-function setCheckoutTabRule(tabId: number, isStopping: boolean): Promise<void> {
+/**
+ * Set what a tab's rules do. With `keepsStop`, a tab whose requests are being stopped goes on
+ * stopping them rather than having no rule: its last page may still be sending.
+ */
+function setTabRule(tabId: number, wantedRule: TabRule, keepsStop = false): Promise<void> {
   const change = ruleQueue.then(async () => {
     const sessionRules = await chrome.declarativeNetRequest.getSessionRules();
-    const tabRuleIds = sessionRules
-      .filter((rule) => rule.condition.tabIds?.includes(tabId) === true)
-      .map((rule) => rule.id);
-    const isAlreadyStopping = tabRuleIds.length > 0;
-    if (isAlreadyStopping === isStopping) {
+    const tabRules = sessionRules.filter((rule) => rule.condition.tabIds?.includes(tabId) === true);
+    const presentRule = tabRuleOf(tabRules);
+    if (
+      presentRule === wantedRule ||
+      (keepsStop && presentRule === "stop" && wantedRule === "none")
+    ) {
       return;
     }
     const firstFreeId = Math.max(0, ...sessionRules.map((rule) => rule.id)) + 1;
+    const newRules: Record<TabRule, chrome.declarativeNetRequest.Rule[]> = {
+      stop: checkoutTabRules(tabId, firstFreeId),
+      allow: allowedTabRules(tabId, firstFreeId),
+      none: [],
+    };
     await chrome.declarativeNetRequest.updateSessionRules({
-      removeRuleIds: tabRuleIds,
-      addRules: isStopping ? checkoutTabRules(tabId, firstFreeId) : [],
+      removeRuleIds: tabRules.map((rule) => rule.id),
+      addRules: newRules[wantedRule],
     });
   });
   ruleQueue = change.catch(() => undefined);
   return change;
 }
 
-/** True when the settings and an address call for stopping everything on the tab. */
-async function isStopAddress(address: string): Promise<boolean> {
+/** Return what the settings ask of a tab at an address. */
+async function tabRuleFor(address: string): Promise<TabRule> {
   const settings = await readSettings();
-  return (
-    settings.stopIsOn &&
-    isCheckoutAddress(address) &&
-    !isSiteAllowed(siteOf(address), settings.allowedSites)
-  );
+  if (!settings.stopIsOn) {
+    return "none";
+  }
+  if (isSiteAllowed(siteOf(address), settings.allowedSites)) {
+    return "allow";
+  }
+  return isCheckoutAddress(address) ? "stop" : "none";
 }
 
-/** Put the stop rules on a tab going to a checkout page. Taking them off waits for the page. */
+/** Put the stop rules on a tab going to a checkout page, before that page can send anything. */
 async function stopEarly(tabId: number, address: string): Promise<void> {
-  if (await isStopAddress(address)) {
-    await setCheckoutTabRule(tabId, true);
+  if ((await tabRuleFor(address)) === "stop") {
+    await setTabRule(tabId, "stop");
   }
+}
+
+/** Bring a tab's rules in line with the page now in it. Taking stop rules off waits for the page. */
+async function followPage(tabId: number, address: string): Promise<void> {
+  await setTabRule(tabId, await tabRuleFor(address), true);
 }
 
 /** Log a stop rule that could not be set; the everywhere rules still hold. */
@@ -201,7 +226,7 @@ async function syncAllRules(): Promise<void> {
   });
   for (const tab of await chrome.tabs.query({})) {
     if (tab.id !== undefined && tab.url !== undefined) {
-      await setCheckoutTabRule(tab.id, await isStopAddress(tab.url));
+      await setTabRule(tab.id, await tabRuleFor(tab.url));
     }
   }
 }
@@ -335,7 +360,7 @@ async function recordEvents(seen: SeenEvents): Promise<void> {
   if (hasPurchaseOnLastPage(receipt)) {
     const settings = await readSettings();
     if (settings.stopIsOn && !isSiteAllowed(site, settings.allowedSites)) {
-      await setCheckoutTabRule(tabId, true);
+      await setTabRule(tabId, "stop");
     }
     showOrderNoteSoon(tabId);
   }
@@ -427,12 +452,36 @@ chrome.webRequest.onErrorOccurred.addListener(
 /** Tabs on their way to another page, whose stop rules are the next page's to decide. */
 const leavingTabs = new Set<number>();
 
+/** Tabs loading a checkout page ahead of a click, which already sends while the page before shows. */
+const tabsPreparingCheckout = new Set<number>();
+
+/** How long after the back or forward button a tab's stop rules are looked at, in milliseconds. */
+const BACK_BUTTON_DELAY_MILLISECONDS = 1000;
+
+/** Take a tab's stop rules off once its page has loaded and nothing calls for them. */
+async function settleTabRule(tabId: number, documentId: string): Promise<void> {
+  // Read the address now: a page may have moved to its checkout without loading a new page.
+  const address = (await readTab(tabId))?.url;
+  const receipt = await readReceipt(tabId);
+  const isOrderPage = receipt?.documentId === documentId && hasPurchaseOnLastPage(receipt);
+  const isStopNeeded = isOrderPage || leavingTabs.has(tabId) || tabsPreparingCheckout.has(tabId);
+  if (address !== undefined) {
+    await setTabRule(tabId, await tabRuleFor(address), isStopNeeded);
+  }
+}
+
 chrome.webNavigation.onBeforeNavigate.addListener((details) => {
+  const { tabId, url } = details;
   // Not queued behind receipt work: the rule has to be in place before the page sends anything.
   // The page being left keeps its rule until the next one has loaded, for its last requests.
   if (details.frameId === 0) {
-    leavingTabs.add(details.tabId);
-    stopEarly(details.tabId, details.url).catch(logRuleError);
+    leavingTabs.add(tabId);
+    stopEarly(tabId, url).catch(logRuleError);
+  } else if (details.documentLifecycle === "prerender" && details.parentFrameId === -1) {
+    if (isCheckoutAddress(url)) {
+      tabsPreparingCheckout.add(tabId);
+    }
+    stopEarly(tabId, url).catch(logRuleError);
   }
 });
 
@@ -444,7 +493,7 @@ chrome.webNavigation.onErrorOccurred.addListener((details) => {
 
 chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
   if (details.frameId === 0) {
-    stopEarly(details.tabId, details.url).catch(logRuleError);
+    followPage(details.tabId, details.url).catch(logRuleError);
   }
 });
 
@@ -452,10 +501,17 @@ chrome.webNavigation.onCommitted.addListener((details) => {
   if (details.frameId !== 0) {
     return;
   }
-  const { tabId, url } = details;
+  const { tabId, url, documentId } = details;
   leavingTabs.delete(tabId);
+  tabsPreparingCheckout.delete(tabId);
   // The address asked for may have led elsewhere: a cart that redirects to its checkout.
-  stopEarly(tabId, url).catch(logRuleError);
+  followPage(tabId, url).catch(logRuleError);
+  if (details.transitionQualifiers.includes("forward_back")) {
+    // A page brought back whole does not load again, so nothing else would take the rules off.
+    setTimeout(() => {
+      inOrder(() => settleTabRule(tabId, documentId));
+    }, BACK_BUTTON_DELAY_MILLISECONDS);
+  }
   inOrder(async () => {
     const receipt = await readReceipt(tabId);
     await chrome.storage.session.remove(openedBeforeKey(tabId));
@@ -470,36 +526,20 @@ chrome.webNavigation.onCommitted.addListener((details) => {
       await showBadge(tabId, undefined);
     }
   });
-  inOrder(async () => {
-    const settings = await readSettings();
-    if (isSiteAllowed(siteOf(url), settings.allowedSites)) {
-      await setCheckoutTabRule(tabId, false);
-    }
-  });
 });
 
 chrome.webNavigation.onDOMContentLoaded.addListener((details) => {
-  if (details.frameId !== 0) {
-    return;
+  if (details.frameId === 0) {
+    inOrder(() => settleTabRule(details.tabId, details.documentId));
   }
-  const { tabId, documentId } = details;
-  inOrder(async () => {
-    // Read the address again: a page may have moved to its checkout without loading a new page.
-    const address = (await readTab(tabId))?.url ?? details.url;
-    const receipt = await readReceipt(tabId);
-    const isOrderPage = receipt?.documentId === documentId && hasPurchaseOnLastPage(receipt);
-    const isStillNeeded = isOrderPage || (await isStopAddress(address));
-    if (!isStillNeeded && !leavingTabs.has(tabId)) {
-      await setCheckoutTabRule(tabId, false);
-    }
-  });
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   leavingTabs.delete(tabId);
+  tabsPreparingCheckout.delete(tabId);
   inOrder(async () => {
     await chrome.storage.session.remove([receiptKey(tabId), openedBeforeKey(tabId)]);
-    await setCheckoutTabRule(tabId, false);
+    await setTabRule(tabId, "none");
   });
 });
 
@@ -508,7 +548,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     areaName === "local" &&
     (STOP_SWITCH_KEY in changes || ALLOWED_SITES_KEY in changes || ORDER_NOTE_KEY in changes)
   ) {
-    cachedSettings = undefined;
+    settingsReading = undefined;
   }
   if (areaName === "local" && (STOP_SWITCH_KEY in changes || ALLOWED_SITES_KEY in changes)) {
     inOrder(syncAllRules);

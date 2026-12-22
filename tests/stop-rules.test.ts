@@ -8,10 +8,12 @@ import { describe, expect, it } from "vitest";
 import { isCheckoutAddress, siteOf } from "../src/checkout-address.ts";
 import { allowedSitesWith, isSiteAllowed, settingsFrom } from "../src/settings.ts";
 import {
+  allowedTabRules,
   COLLECTION_HOSTS,
   COLLECTION_PATH_REGEX,
   checkoutTabRules,
   everywhereRules,
+  tabRuleOf,
 } from "../src/stop-rules.ts";
 
 describe("checkout addresses", () => {
@@ -140,5 +142,14 @@ describe("stop rules", () => {
       [40, [7]],
       [41, [7]],
     ]);
+  });
+
+  it("tell a stopping tab from an allowed one, whose rule outranks the rest", () => {
+    expect(tabRuleOf([])).toBe("none");
+    expect(tabRuleOf(checkoutTabRules(7, 40))).toBe("stop");
+    expect(tabRuleOf(allowedTabRules(7, 40))).toBe("allow");
+    expect(allowedTabRules(7, 40)[0]?.priority).toBeGreaterThan(
+      Math.max(...everywhereRules([]).map((rule) => rule.priority ?? 1)),
+    );
   });
 });
