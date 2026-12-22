@@ -3,11 +3,15 @@
  * of a real one, with the ad networks' addresses answered locally. A product page's events are
  * read and let through; an order-confirmation page's purchase is stopped at all four networks, the
  * badge says 4, the popup shows each receipt, the note appears, and the purchase is saved to past
- * receipts; allowing the site lets the next order through. Every extension page passes axe in
- * light and dark mode.
+ * receipts; allowing the site lets the next order through. Small pages then replay what real shops
+ * and networks do that once slipped past: a cart that redirects to its checkout, an event posted
+ * into a hidden frame, a last request as the page closes, a script stopped before it sends, a page
+ * that plants a false note. Every extension page passes axe in light and dark mode.
  */
 import { mkdtempSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -40,6 +44,25 @@ const NETWORK_ADDRESSES = [
   "https://ct.pinterest.com/**",
 ];
 
+/** The body of each small page, by its path on the made-up shop. */
+const SMALL_PAGES: Readonly<Record<string, string>> = {
+  "/plain": "<h1>Shop</h1>",
+  "/checkouts/frame": `<iframe name="hidden" hidden></iframe>
+    <form method="post" target="hidden" action="https://www.facebook.com/tr/">
+      <input name="ev" value="Purchase"><input name="cd[value]" value="12.50">
+      <input name="cd[currency]" value="USD"><input name="cd[order_id]" value="F-1">
+    </form><script>document.forms[0].submit()</script>`,
+  "/checkouts/second": `<img src="https://www.facebook.com/tr/?ev=Purchase&cd[value]=9&cd[currency]=USD&cd[order_id]=S-2">`,
+  "/sandboxed": `<iframe sandbox="allow-scripts" srcdoc='<img
+    src="https://www.facebook.com/tr/?ev=Purchase&cd[value]=7&cd[currency]=USD&cd[order_id]=A-1">'></iframe>`,
+  "/checkouts/leaving": `<script>addEventListener("pagehide", () => {
+      navigator.sendBeacon("https://www.facebook.com/tr/?ev=PageView&late=1");
+    })</script>`,
+  "/checkouts/script": `<script src="https://analytics.tiktok.com/i18n/pixel/events.js"></script>
+    <checkout-snitch-note>planted</checkout-snitch-note>
+    <img src="https://www.facebook.com/tr/?ev=Purchase&cd[value]=5&cd[currency]=USD&cd[order_id]=P-1">`,
+};
+
 /** How many requests reached each network's (local) server. */
 const deliveredCounts = new Map<string, number>();
 
@@ -52,15 +75,25 @@ beforeAll(async () => {
   context = await chromium.launchPersistentContext(profileFolder, {
     channel: "chromium",
     locale: "en-US",
+    // Playwright turns off Chrome's instant back button, which shoppers have.
+    ignoreDefaultArgs: ["--disable-back-forward-cache"],
     args: [
       `--disable-extensions-except=${BUILT_EXTENSION_FOLDER}`,
       `--load-extension=${BUILT_EXTENSION_FOLDER}`,
+      // Playwright does not answer for a sandboxed frame; no test may reach a real network.
+      "--no-proxy-server",
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
     ],
   });
   await context.route("https://shop.example/**", async (route) => {
     // A real shop's page takes a network round trip; a page served instantly would race the rule
     // Chrome sets for the tab as the navigation starts.
     await new Promise((resolve) => setTimeout(resolve, 150));
+    const { pathname } = new URL(route.request().url());
+    const smallPage = SMALL_PAGES[pathname];
+    if (smallPage !== undefined) {
+      return route.fulfill({ contentType: "text/html", body: `<!doctype html>${smallPage}` });
+    }
     const pageFile = route.request().url().includes("/products/")
       ? "demo-product.html"
       : "demo-order.html";
@@ -123,6 +156,21 @@ async function popupCards(
     text.replace(/\s+/g, " ").trim(),
   );
   return { popup, cards };
+}
+
+/** Forget every past receipt and every count of delivered requests. */
+async function startAfresh(): Promise<void> {
+  await worker.evaluate(() => chrome.storage.local.remove("pastReceipts"));
+  deliveredCounts.clear();
+}
+
+/** Return the past receipts as stored. */
+async function storedReceipts(): Promise<
+  Array<{ totalText?: string; networks: Array<{ statusLabel: string; lines: string[] }> }>
+> {
+  return worker.evaluate(
+    async () => ((await chrome.storage.local.get("pastReceipts")).pastReceipts ?? []) as never,
+  );
 }
 
 /** Run axe on a page and return its violations. */
@@ -211,6 +259,159 @@ describe("Checkout Snitch, end to end", () => {
     await popup.close();
     await page.close();
     await worker.evaluate(() => chrome.storage.local.set({ allowedSites: [] }));
+  });
+
+  it("has Chrome accept every stop rule, the regular expression included", async () => {
+    const page = await context.newPage();
+    await page.goto(ORDER_ADDRESS);
+    const regexSupport = await worker.evaluate(async () => {
+      const rules = await chrome.declarativeNetRequest.getSessionRules();
+      const regex = rules.find((rule) => rule.condition.regexFilter !== undefined)?.condition
+        .regexFilter;
+      return chrome.declarativeNetRequest.isRegexSupported({
+        regex: regex ?? "(",
+        isCaseSensitive: true,
+      });
+    });
+    expect(regexSupport.isSupported).toBe(true);
+    await page.close();
+  });
+
+  it("stops an order reached by a redirect from the cart", async () => {
+    await startAfresh();
+    // A real server, since Playwright cannot answer the second step of a redirect.
+    const shop = createServer((request, response) => {
+      if (request.url === "/cart") {
+        response.writeHead(302, { location: "/checkouts/frame" }).end();
+      } else if (request.url === "/pixel.js") {
+        // A network's event waits for its script, one round trip after the page arrives.
+        setTimeout(() => response.end("document.forms[0].submit()"), 150);
+      } else {
+        response.setHeader("content-type", "text/html");
+        const page = SMALL_PAGES[request.url ?? ""] ?? "";
+        response.end(
+          `<!doctype html>${page.replace(/<script>.*<\/script>/, '<script src="/pixel.js"></script>')}`,
+        );
+      }
+    });
+    await new Promise<void>((resolve) => shop.listen(0, "127.0.0.1", resolve));
+    const shopAddress = `http://127.0.0.1:${(shop.address() as AddressInfo).port}`;
+    const page = await context.newPage();
+    await page.goto(`${shopAddress}/cart`);
+    const tabId = await tabIdOf(`${shopAddress}/checkouts/frame`);
+    const { popup } = await popupCards(tabId, "Stopped", 1);
+    expect(deliveredCounts.size).toBe(0);
+    await popup.close();
+    await page.close();
+    shop.close();
+  });
+
+  it("stops and reads a purchase posted into a hidden frame", async () => {
+    await startAfresh();
+    const page = await context.newPage();
+    const address = "https://shop.example/checkouts/frame";
+    await page.goto(address);
+    const { popup, cards } = await popupCards(await tabIdOf(address), "Stopped", 1);
+    expect(cards[0]).toContain("Purchase · $12.50");
+    expect(deliveredCounts.size).toBe(0);
+    await popup.close();
+    await page.close();
+  });
+
+  it("stops a checkout's last request as it closes, then lets the next page send", async () => {
+    await startAfresh();
+    const page = await context.newPage();
+    await page.goto("https://shop.example/checkouts/leaving");
+    await page.goto("https://shop.example/plain");
+    await expect
+      .poll(() =>
+        worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length),
+      )
+      .toBe(0);
+    expect(deliveredCounts.size).toBe(0);
+    await page.close();
+  });
+
+  it("lets a page send again after the back button brings it back from a checkout", async () => {
+    await startAfresh();
+    const page = await context.newPage();
+    await page.goto("https://shop.example/plain");
+    await page.goto("https://shop.example/checkouts/leaving");
+    // The page comes back whole, with no load for Playwright to wait for.
+    await page.goBack({ waitUntil: "commit" });
+    await expect
+      .poll(
+        () =>
+          worker.evaluate(
+            async () => (await chrome.declarativeNetRequest.getSessionRules()).length,
+          ),
+        { timeout: 5_000 },
+      )
+      .toBe(0);
+    await page.close();
+  });
+
+  it("lets an allowed shop send from a sandboxed frame too", async () => {
+    await startAfresh();
+    await worker.evaluate(() => chrome.storage.local.set({ allowedSites: ["shop.example"] }));
+    const page = await context.newPage();
+    const address = "https://shop.example/sandboxed";
+    await page.goto(address);
+    // Let through by the rules, then lost, since the test has no real network to reach.
+    const { popup } = await popupCards(await tabIdOf(address), "Didn't arrive", 1);
+    await popup.close();
+    await page.close();
+    await worker.evaluate(() => chrome.storage.local.set({ allowedSites: [] }));
+  });
+
+  it("saves a second order in one tab as its own receipt", async () => {
+    await startAfresh();
+    const page = await context.newPage();
+    await page.goto("https://shop.example/checkouts/frame");
+    await expect.poll(async () => (await storedReceipts()).length).toBe(1);
+    await page.goto("https://shop.example/checkouts/second");
+    await expect
+      .poll(async () => (await storedReceipts()).map((receipt) => receipt.totalText))
+      .toEqual(["$9.00", "$12.50"]);
+    await page.reload();
+    await page.waitForTimeout(500);
+    expect(await storedReceipts()).toHaveLength(2);
+    await page.close();
+  });
+
+  it("names a network whose script it stopped, and draws its note beside a planted one", async () => {
+    await startAfresh();
+    const page = await context.newPage();
+    const address = "https://shop.example/checkouts/script";
+    await page.goto(address);
+    const { popup, cards } = await popupCards(await tabIdOf(address), "Stopped", 2);
+    expect(cards.find((card) => card.startsWith("TikTok"))).toContain("Its script, stopped");
+    await expect
+      .poll(() => page.locator("checkout-snitch-note").count(), { timeout: 10_000 })
+      .toBe(2);
+    await popup.close();
+    await page.close();
+  });
+
+  it("forgets one receipt and puts it back", async () => {
+    const receipts = await context.newPage();
+    await receipts.goto(`chrome-extension://${extensionId}/receipts.html`);
+    await receipts.locator("summary").click();
+    await receipts.getByRole("button", { name: "Forget this receipt" }).click();
+    await expect.poll(() => receipts.locator(".receipt").count()).toBe(0);
+    expect(await receipts.locator("#empty").isVisible()).toBe(true);
+    await receipts.getByRole("button", { name: "Undo" }).click();
+    await expect.poll(() => receipts.locator(".receipt").count()).toBe(1);
+    await receipts.locator("summary").click();
+    // One column: the shop's line, then each network's card under it at the full width.
+    const [summaryBox, cardBox] = await Promise.all([
+      receipts.locator("summary").boundingBox(),
+      receipts.locator(".receipt li").first().boundingBox(),
+    ]);
+    expect(cardBox?.y).toBeGreaterThan((summaryBox?.y ?? 0) + (summaryBox?.height ?? 0) - 1);
+    expect(cardBox?.width).toBeGreaterThan((summaryBox?.width ?? 0) * 0.8);
+    expect(await axeViolations(receipts)).toEqual([]);
+    await receipts.close();
   });
 
   for (const pageName of ["popup", "receipts", "welcome", "privacy"]) {

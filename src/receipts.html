@@ -17,14 +17,25 @@
         flex-wrap: wrap;
         align-items: baseline;
         gap: 4px 12px;
-        padding: 12px 16px;
+        position: relative;
+        padding: 12px 16px 12px 36px;
         cursor: pointer;
+      }
+      .receipt summary::before {
+        content: "▸" / "";
+        position: absolute;
+        left: 16px;
+        color: var(--muted);
+      }
+      .receipt[open] summary::before {
+        content: "▾" / "";
       }
       .receipt summary:focus-visible {
         outline: 3px solid var(--ink);
         outline-offset: 2px;
       }
       .shop {
+        overflow-wrap: anywhere;
         font-weight: 700;
       }
       .when,
@@ -69,6 +80,18 @@
       }
       .networks .line {
         display: block;
+        overflow-wrap: anywhere;
+      }
+      .networks .headline {
+        font-weight: 600;
+      }
+      .networks .part {
+        margin-top: 4px;
+        font-size: 0.85rem;
+        color: var(--muted);
+      }
+      .forget-one {
+        margin: 0 16px 14px;
       }
       .networks .name {
         font-weight: 700;

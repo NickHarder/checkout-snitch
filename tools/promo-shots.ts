@@ -3,7 +3,7 @@
  * built extension in Chromium on the made-up shop `store/demo-order.html` (no real shop's name or
  * look), with the ad networks' addresses answered locally: the order page before the extension
  * says anything, the order page with its note, the popup with every network stopped, the popup
- * with stopping off, the past receipts page with the order unfolded, and the welcome page.
+ * with stopping off, and the order unfolded on the past receipts page.
  */
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,9 +23,17 @@ export interface Shots {
   readonly orderPageWithNote: Buffer;
   readonly popupStopped: Buffer;
   readonly popupSent: Buffer;
-  readonly pastReceipts: Buffer;
-  readonly welcome: Buffer;
+  readonly pastReceipt: Buffer;
 }
+
+/**
+ * Where the popup's four network cards are in its picture, two and two, in CSS pixels, so a frame
+ * can show them side by side at a size that reads.
+ */
+export const POPUP_CARD_PAIRS = [
+  { x: 6, y: 158, width: 308, height: 251 },
+  { x: 6, y: 408, width: 308, height: 239 },
+] as const;
 
 /** Return the tab id of the open order page. */
 async function orderTabId(worker: Worker): Promise<number> {
@@ -70,7 +78,8 @@ async function popupShot(
   tabId: number,
 ): Promise<Buffer> {
   const popupPage = await context.newPage();
-  await popupPage.setViewportSize({ width: 320, height: 200 });
+  // Tall enough to need no scrolling, so the switch at the foot sits below the last card.
+  await popupPage.setViewportSize({ width: 320, height: 1000 });
   await popupPage.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
   await popupPage.locator(".card").first().waitFor();
   await popupPage.waitForTimeout(200);
@@ -141,17 +150,12 @@ export async function takeShots(): Promise<Shots> {
     const popupStopped = await popupShot(context, extensionId, stoppedOrder.tabId);
 
     const receiptsPage = await context.newPage();
-    await receiptsPage.setViewportSize({ width: 1000, height: 620 });
+    await receiptsPage.setViewportSize({ width: 640, height: 1000 });
     await receiptsPage.goto(`chrome-extension://${extensionId}/receipts.html`);
     await receiptsPage.locator(".receipt summary").first().click();
     await receiptsPage.waitForTimeout(200);
-    const pastReceipts = await receiptsPage.screenshot();
-
-    const welcomePage = await context.newPage();
-    await welcomePage.setViewportSize({ width: 1000, height: 620 });
-    await welcomePage.goto(`chrome-extension://${extensionId}/welcome.html`);
-    const welcome = await welcomePage.screenshot();
-    return { orderPage, orderPageWithNote, popupStopped, popupSent, pastReceipts, welcome };
+    const pastReceipt = await receiptsPage.locator(".receipt").first().screenshot();
+    return { orderPage, orderPageWithNote, popupStopped, popupSent, pastReceipt };
   } finally {
     await context.close();
   }

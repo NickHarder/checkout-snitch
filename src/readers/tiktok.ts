@@ -1,6 +1,6 @@
 /**
- * TikTok's pixel: JSON posted to `analytics.tiktok.com/api/v2/pixel` (one event) or
- * `.../pixel/batch` (`{"batch": [...]}`). Event in `event`, details in `properties`, the person in
+ * TikTok's pixel: JSON posted to `analytics.tiktok.com/api/v2/pixel`, `.../pixel/act`, the Shopify
+ * app's `.../shopify_pixel` (one event each) or `.../pixel/batch` (`{"batch": [...]}`). Event in `event`, details in `properties`, the person in
  * `context.user` (hashed email and phone, when the shop turned on advanced matching).
  */
 import type { AdEvent, OrderItem, PersonalField, SeenRequest, ShoppingStep } from "../ad-event.ts";
@@ -30,8 +30,8 @@ const STEP_BY_EVENT: Readonly<Record<string, ShoppingStep>> = {
 
 /** `context.user` fields, by what they say about the person. */
 const PERSONAL_FIELD_NAMES: ReadonlyArray<readonly [PersonalField, readonly string[]]> = [
-  ["email", ["email", "sha256_email"]],
-  ["phone", ["phone_number", "phone", "sha256_phone_number"]],
+  ["email", ["email", "sha256_email", "auto_email"]],
+  ["phone", ["phone_number", "phone", "sha256_phone_number", "auto_phone_number"]],
   ["customer-id", ["external_id"]],
 ];
 
@@ -40,8 +40,8 @@ export function isTikTokPixelAddress(address: string): boolean {
   const url = safeUrl(address);
   return (
     url !== null &&
-    url.hostname === "analytics.tiktok.com" &&
-    url.pathname.startsWith("/api/v2/pixel")
+    /^analytics(?:-sg)?\.tiktok\.com$|^analytics-ipv6\.tiktokw\.us$/.test(url.hostname) &&
+    /^\/api\/v2\/(?:shopify_)?pixel(?:\/(?!inter|perf)|$)/.test(url.pathname)
   );
 }
 

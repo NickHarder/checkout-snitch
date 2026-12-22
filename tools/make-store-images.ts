@@ -1,10 +1,10 @@
 /**
  * Draw the Chrome Web Store images into `store/images/` from the real, built extension, in the
  * family's shared frames (`tools/store-frames.ts`, the same file in every extension of the family)
- * and in the brand guide's order: (1) the effect, a made-up shop's order page with the popup open
- * and every network stopped; (2) the order page's corner without and with Checkout Snitch's note;
- * (3) the popup, close up; (4) control, past receipts with one order unfolded; (5) privacy, the
- * closing line over the welcome page. Then the 440x280 small promo tile and the 1400x560 marquee.
+ * and in the brand guide's order: (1) the effect, a made-up shop's order page with the
+ * note Checkout Snitch leaves there; (2) the popup with stopping off and on;
+ * (3) the popup, close up; (4) control, one past receipt unfolded; (5) privacy, the closing line
+ * over four facts. Then the 440x280 small promo tile and the 1400x560 marquee.
  *
  * Run after `npm run build`: `node tools/make-store-images.ts` (needs Playwright's Chromium).
  */
@@ -13,9 +13,8 @@ import { join } from "node:path";
 
 import { chromium, type Page } from "playwright";
 
-import { takeShots } from "./promo-shots.ts";
+import { POPUP_CARD_PAIRS, takeShots } from "./promo-shots.ts";
 import {
-  cardPicture,
   croppedPicture,
   type FamilyMember,
   familyClosingLine,
@@ -23,7 +22,7 @@ import {
   familyFontFaceCss,
   marqueeTilePage,
   marqueeTileSizeInPixels,
-  pictureAreaHeightInPixels,
+  privacyFactsPicture,
   screenshotPage,
   screenshotSizeInPixels,
   smallTilePage,
@@ -62,23 +61,29 @@ function writeStoreImage(fileName: string, image: Buffer): void {
   console.log(`store/images/${fileName}`);
 }
 
-/**
- * The order page with the popup open over its top-right corner, as Chrome shows it. The popup is
- * cut below its last card, so it ends above the note in the page's lower corner.
- */
-function pageWithPopupPicture(pagePng: Buffer, popupPng: Buffer, areaHeight: number): string {
-  const popupScale = 0.9;
-  const popupCrop = { x: 0, y: 0, width: 320, height: 470 };
-  const pageWidth = 900;
-  return `<div style="position:relative;width:${pageWidth + 150}px;height:${areaHeight}px">
-    <div style="position:absolute;left:0;top:40px">${cardPicture(dataAddressOf(pagePng), pageWidth, areaHeight - 40)}</div>
-    <div style="position:absolute;right:0;top:0">${croppedPicture(dataAddressOf(popupPng), 320, popupCrop, popupScale)}</div>
+/** The order page, and over its corner the note Checkout Snitch leaves there, enlarged to read. */
+function pageWithNotePicture(pagePng: Buffer): string {
+  const page = croppedPicture(
+    dataAddressOf(pagePng),
+    1060,
+    { x: 90, y: 84, width: 680, height: 342 },
+    1.3,
+  );
+  const note = croppedPicture(
+    dataAddressOf(pagePng),
+    1060,
+    { x: 703, y: 497, width: 343, height: 129 },
+    1.65,
+  );
+  return `<div style="position:relative;width:1100px;height:500px">
+    <div style="position:absolute;left:0;top:0">${page}</div>
+    <div style="position:absolute;right:0;bottom:0">${note}</div>
   </div>`;
 }
 
 /** The top of the popup, stopping off and on, side by side and enlarged, so Sent and Stopped read at half size. */
 function stoppingOffOnPicture(member: FamilyMember, offPng: Buffer, onPng: Buffer): string {
-  const crop = { x: 0, y: 0, width: 320, height: 272 };
+  const crop = { x: 0, y: 44, width: 320, height: 242 };
   const label = (text: string, background: string): string =>
     `<span style="display:inline-block;margin:0 0 12px;padding:6px 14px;border-radius:8px;
       background:${background};color:#fff;font-size:18px;font-weight:700">${text}</span>`;
@@ -88,18 +93,12 @@ function stoppingOffOnPicture(member: FamilyMember, offPng: Buffer, onPng: Buffe
   </div>`;
 }
 
-/**
- * The popup's four network cards, enlarged in two columns, so every line reads at half size:
- * the cards' top and bottom halves of the popup, side by side, with the popup's header above.
- */
+/** The popup's four network cards, enlarged in two columns, so every line reads at half size. */
 function popupCardsPicture(popupPng: Buffer): string {
-  const columnScale = 1.55;
-  const firstColumn = { x: 0, y: 128, width: 320, height: 286 };
-  const secondColumn = { x: 0, y: 404, width: 320, height: 286 };
-  return `<div style="display:flex;gap:28px;align-items:flex-start">
-    ${croppedPicture(dataAddressOf(popupPng), 320, firstColumn, columnScale)}
-    ${croppedPicture(dataAddressOf(popupPng), 320, secondColumn, columnScale)}
-  </div>`;
+  const columnScale = 1.75;
+  return `<div style="display:flex;gap:28px;align-items:flex-start">${POPUP_CARD_PAIRS.map((crop) =>
+    croppedPicture(dataAddressOf(popupPng), 320, crop, columnScale),
+  ).join("")}</div>`;
 }
 
 /** Draw every store image. */
@@ -125,14 +124,13 @@ async function main(): Promise<void> {
       screenshotSizeInPixels,
       screenshotPage(fontFaceCss, headline, subline, pictureHtml),
     );
-  const areaHeight = pictureAreaHeightInPixels.withSubline;
   try {
     writeStoreImage(
       "screenshot-1-effect.png",
       await screenshot(
-        "See what your order tells advertisers.",
-        "Then Checkout Snitch stops your browser sending it.",
-        pageWithPopupPicture(shots.orderPageWithNote, shots.popupStopped, areaHeight),
+        "See who your order tries to tell.",
+        "Then Checkout Snitch stops your browser telling them.",
+        pageWithNotePicture(shots.orderPageWithNote),
       ),
     );
     writeStoreImage(
@@ -155,29 +153,31 @@ async function main(): Promise<void> {
       "screenshot-4-control.png",
       await screenshot(
         "Keep a receipt of every order.",
-        "Thirty days in your browser. Forget them in one click.",
-        cardPicture(dataAddressOf(shots.pastReceipts), 1000, areaHeight),
+        "Kept thirty days in your browser. Forget one or all, with undo.",
+        croppedPicture(
+          dataAddressOf(shots.pastReceipt),
+          592,
+          { x: 0, y: 0, width: 592, height: 248 },
+          1.8,
+        ),
       ),
     );
     writeStoreImage(
       "screenshot-5-privacy.png",
       await screenshot(
         familyClosingLine,
-        "No account, no server. Receipts stay in your browser.",
-        cardPicture(dataAddressOf(shots.welcome), 1000, areaHeight),
+        null,
+        privacyFactsPicture(checkoutSnitch, [
+          "No account. No server.",
+          "Reads only ad-network requests.",
+          "Never saves your email or phone.",
+          "Receipts go after 30 days.",
+        ]),
       ),
     );
     writeStoreImage(
       "promo-tile-440x280.png",
-      await drawImage(
-        page,
-        smallTileSizeInPixels,
-        // The name on two lines, broken by hand, so the tile's row is only as wide as its longer word.
-        smallTilePage(fontFaceCss, { ...checkoutSnitch, name: "Checkout<br>Snitch" }).replace(
-          "letter-spacing:-1px}",
-          "letter-spacing:-1px;line-height:1.05}",
-        ),
-      ),
+      await drawImage(page, smallTileSizeInPixels, smallTilePage(fontFaceCss, checkoutSnitch)),
     );
     writeStoreImage(
       "marquee-tile-1400x560.png",

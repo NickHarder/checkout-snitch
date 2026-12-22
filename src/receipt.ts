@@ -6,13 +6,14 @@
  */
 import {
   type AdEvent,
-  isCheckoutStep,
+  isBuyingStep,
+  isBuyingStepAtCheckout,
   type NetworkId,
   type PersonalField,
   type ShoppingStep,
   STEPS_MOST_REVEALING_FIRST,
 } from "./ad-event.ts";
-import { AD_NETWORKS, networkById } from "./networks.ts";
+import { NETWORK_IDS_IN_ORDER, NETWORK_NAMES } from "./network-names.ts";
 
 /** What happened to one request: still on its way, stopped by a rule, delivered, or lost. */
 export type DeliveryStatus = "sending" | "stopped" | "sent" | "failed";
@@ -23,17 +24,25 @@ export interface ReceiptEntry {
   readonly timeMilliseconds: number;
   readonly event: AdEvent;
   readonly status: DeliveryStatus;
+  /** Which of the tab's pages sent it, counting pages that sent something from 1. */
+  readonly pageNumber: number;
+  /** True when that page was a checkout, payment or confirmation page by its address. */
+  readonly isCheckoutPage: boolean;
 }
 
 /** A tab's receipt for one site. */
 export interface TabReceipt {
   readonly site: string;
   readonly entries: readonly ReceiptEntry[];
+  /** The page that last sent something, by the id Chrome gave its document. */
+  readonly documentId: string;
+  /** That page's number, counting pages on this site that sent something from 1. */
+  readonly pageNumber: number;
   /** The past receipt this tab's purchase is saved as, once there is one. */
   readonly pastReceiptId?: string;
 }
 
-/** At most this many entries are kept per tab; the oldest go first. */
+/** At most this many entries are kept per tab; the oldest go first, browsing before buying. */
 export const MOST_ENTRIES_PER_TAB = 200;
 
 /** The words for each step, as the receipt's headline. */
@@ -42,6 +51,9 @@ const STEP_LABELS: Readonly<Record<ShoppingStep, string>> = {
   payment: "Added payment details",
   checkout: "Started checkout",
   cart: "Added to cart",
+  conversion: "Counted a conversion",
+  details: "Matched your details",
+  script: "Its script, stopped before it could read this page",
   product: "Viewed a product",
   visit: "Visited a page",
 };
@@ -54,6 +66,7 @@ const PERSONAL_FIELD_LABELS: Readonly<Record<PersonalField, string>> = {
   address: "street address",
   postcode: "postcode",
   city: "city",
+  state: "state",
   birthday: "birthday",
   "customer-id": "customer number",
 };
@@ -65,29 +78,85 @@ export interface NetworkSummary {
   /** "Stopped", "Sent", "Partly stopped", "Sending" or "Didn't arrive". */
   readonly statusLabel: string;
   readonly isAllStopped: boolean;
-  readonly mostRevealingStep: ShoppingStep;
-  /** Plain lines, the headline first: "Purchase · $41.99", "2 items: Blue mug, Tea towel". */
+  /**
+   * Plain lines, the headline first: "Purchase · $41.99", "2 items: Blue mug, Tea towel". When the
+   * network was partly stopped, these are the stopped part.
+   */
   readonly lines: readonly string[];
+  /** What got through, in the same words, when the network was partly stopped. */
+  readonly sentLines?: readonly string[];
 }
 
-/** Return a receipt with an entry added, starting afresh when the site changed. */
-export function receiptWithEntry(
-  receipt: TabReceipt | undefined,
-  site: string,
-  entry: ReceiptEntry,
-): TabReceipt {
-  const isSameSite = receipt !== undefined && receipt.site === site;
-  const earlierEntries = isSameSite ? receipt.entries : [];
-  const entries = [...earlierEntries, entry].slice(-MOST_ENTRIES_PER_TAB);
-  return isSameSite && receipt.pastReceiptId !== undefined
-    ? { site, entries, pastReceiptId: receipt.pastReceiptId }
-    : { site, entries };
+/** The page that sent an event: its site, and the id Chrome gave its document. */
+export interface SendingPage {
+  readonly site: string;
+  readonly documentId: string;
+}
+
+/** True when two purchases may be the same order: a page reloaded, or two networks told of one. */
+function mayBeSameOrder(first: AdEvent, second: AdEvent): boolean {
+  if (first.orderId !== undefined && second.orderId !== undefined) {
+    if (first.orderId === second.orderId) {
+      return true;
+    }
+    // Networks can be given different numbers for one order, so only one network's are compared.
+    if (first.networkId === second.networkId) {
+      return false;
+    }
+  }
+  return first.value === undefined || second.value === undefined || first.value === second.value;
+}
+
+/** True when a purchase is a new order, not the one the receipt already holds. */
+function isNewOrder(receipt: TabReceipt, pageNumber: number, event: AdEvent): boolean {
+  const earlierPurchases = purchaseEntries(receipt);
+  return (
+    event.step === "purchase" &&
+    earlierPurchases.length > 0 &&
+    earlierPurchases.every(
+      (entry) => entry.pageNumber !== pageNumber && !mayBeSameOrder(entry.event, event),
+    )
+  );
+}
+
+/** Return the purchases a receipt holds. */
+function purchaseEntries(receipt: TabReceipt | undefined): ReceiptEntry[] {
+  return (receipt?.entries ?? []).filter((entry) => entry.event.step === "purchase");
 }
 
 /**
- * Return a receipt with one request's status settled. "sending" never overwrites a settled status,
- * and a stop is never undone by a later report.
+ * Return a receipt with an entry added from a page. It starts afresh when the site changed, and
+ * when the entry is a second order, keeping only what was sent since the first.
  */
+export function receiptWithEntry(
+  receipt: TabReceipt | undefined,
+  page: SendingPage,
+  entry: Omit<ReceiptEntry, "pageNumber">,
+): TabReceipt {
+  if (receipt === undefined || receipt.site !== page.site) {
+    return { ...page, pageNumber: 1, entries: [{ ...entry, pageNumber: 1 }] };
+  }
+  const pageNumber = receipt.pageNumber + (receipt.documentId === page.documentId ? 0 : 1);
+  const placedEntry = { ...entry, pageNumber };
+  if (isNewOrder(receipt, pageNumber, entry.event)) {
+    const lastOrderPage = Math.max(...purchaseEntries(receipt).map((past) => past.pageNumber));
+    const laterEntries = receipt.entries.filter((past) => past.pageNumber > lastOrderPage);
+    return { ...page, pageNumber, entries: [...laterEntries, placedEntry] };
+  }
+  const entries = [...receipt.entries, placedEntry];
+  if (entries.length > MOST_ENTRIES_PER_TAB) {
+    // A page that goes on sending must not push its own order off the receipt.
+    const oldestBrowsingIndex = entries.findIndex((past) => !isAboutBuying(past));
+    const oldestLesserIndex = entries.findIndex((past) => past.event.step !== "purchase");
+    entries.splice(
+      oldestBrowsingIndex >= 0 ? oldestBrowsingIndex : Math.max(0, oldestLesserIndex),
+      1,
+    );
+  }
+  return { ...receipt, ...page, pageNumber, entries };
+}
+
+/** Return a receipt with one request's status settled; a settled status never changes. */
 export function receiptWithStatus(
   receipt: TabReceipt,
   requestId: string,
@@ -96,11 +165,25 @@ export function receiptWithStatus(
   return {
     ...receipt,
     entries: receipt.entries.map((entry) =>
-      entry.requestId === requestId && entry.status !== "stopped" && status !== "sending"
-        ? { ...entry, status }
-        : entry,
+      entry.requestId === requestId && entry.status === "sending" ? { ...entry, status } : entry,
     ),
   };
+}
+
+/** Chrome's errors that mean a request never reached the network at all. */
+const NEVER_ARRIVED_ERRORS =
+  /^net::ERR_(?:NAME_|DNS_|CONNECTION_(?:REFUSED|TIMED_OUT|FAILED)|INTERNET_DISCONNECTED|ADDRESS_|PROXY_|TUNNEL_|BLOCKED_BY_ADMINISTRATOR|CERT_|SSL_)/;
+
+/**
+ * Return what an error Chrome reports says about a request. Only a block or a failed connection
+ * counts as not sent: a request cut off by leaving the page, or whose answer Chrome refused to hand
+ * over, may well have arrived.
+ */
+export function statusOfError(error: string): DeliveryStatus {
+  if (error === "net::ERR_BLOCKED_BY_CLIENT") {
+    return "stopped";
+  }
+  return NEVER_ARRIVED_ERRORS.test(error) ? "failed" : "sent";
 }
 
 /** Write an amount in its currency, or the number alone when the currency is unknown. */
@@ -128,6 +211,9 @@ function mostRevealingStep(steps: readonly ShoppingStep[]): ShoppingStep {
   return STEPS_MOST_REVEALING_FIRST.find((step) => steps.includes(step)) ?? "visit";
 }
 
+/** The label of a request that failed on its way. */
+const NEVER_ARRIVED_LABEL = "Didn't arrive";
+
 /** Return the status label for a network's entries. */
 function statusLabelOf(entries: readonly ReceiptEntry[]): string {
   const statuses = new Set(entries.map((entry) => entry.status));
@@ -137,25 +223,30 @@ function statusLabelOf(entries: readonly ReceiptEntry[]): string {
   if (statuses.has("stopped")) {
     return "Stopped";
   }
-  return statuses.has("sending") ? "Sending" : "Didn't arrive";
+  return statuses.has("sending") ? "Sending" : NEVER_ARRIVED_LABEL;
 }
 
-/** Return the items line: names when the events named them, else a count of product codes. */
+/**
+ * Return the items line of some events of one moment: names when a network was given them, else a
+ * count of product codes. Tags often report one moment twice, so the fullest report counts.
+ */
 function itemsLine(events: readonly AdEvent[]): string | undefined {
   const names = new Set<string>();
-  const ids = new Set<string>();
-  let largestCount = 0;
+  let itemCount = 0;
+  let hasCodes = false;
   for (const event of events) {
+    let quantitySum = 0;
     for (const item of event.items) {
+      quantitySum += Math.max(1, Math.round(item.quantity ?? 1));
       if (item.name !== undefined) {
         names.add(item.name);
-      } else if (item.id !== undefined) {
-        ids.add(item.id);
+      } else {
+        hasCodes = true;
       }
     }
-    largestCount = Math.max(largestCount, event.itemCount ?? 0);
+    itemCount = Math.max(itemCount, event.itemCount ?? quantitySum);
   }
-  const itemCount = Math.max(largestCount, names.size + ids.size);
+  itemCount = Math.max(itemCount, names.size);
   if (itemCount === 0) {
     return undefined;
   }
@@ -165,7 +256,7 @@ function itemsLine(events: readonly AdEvent[]): string | undefined {
     const moreText = names.size > 3 ? ` and ${names.size - 3} more` : "";
     return `${countWords}: ${shownNames.join(", ")}${moreText}`;
   }
-  return ids.size > 0 ? `${countWords}, by product code` : countWords;
+  return hasCodes ? `${countWords}, by product code` : countWords;
 }
 
 /** Return the personal-details line: "Your email and phone number, scrambled". */
@@ -197,15 +288,18 @@ function personalLine(events: readonly AdEvent[]): string | undefined {
 /** Return the lines of what a list of events told one network. */
 export function linesOfEvents(events: readonly AdEvent[]): string[] {
   const topStep = mostRevealingStep(events.map((event) => event.step));
-  const topEvent =
-    events.find((event) => event.step === topStep && event.value !== undefined) ??
-    events.find((event) => event.step === topStep);
+  const topEvents = events.filter((event) => event.step === topStep);
+  const topEvent = topEvents.find((event) => event.value !== undefined);
   const headline =
     topEvent?.value === undefined
       ? STEP_LABELS[topStep]
       : `${STEP_LABELS[topStep]} · ${moneyText(topEvent.value, topEvent.currency)}`;
   const otherSteps = STEPS_MOST_REVEALING_FIRST.filter(
-    (step) => step !== topStep && step !== "visit" && events.some((event) => event.step === step),
+    (step) =>
+      step !== topStep &&
+      step !== "visit" &&
+      step !== "script" &&
+      events.some((event) => event.step === step),
   );
   const orderId = events.find((event) => event.orderId !== undefined)?.orderId;
   const lines = [
@@ -213,36 +307,57 @@ export function linesOfEvents(events: readonly AdEvent[]): string[] {
     otherSteps.length > 0
       ? `Also: ${joinedWords(otherSteps.map((step) => STEP_LABELS[step].toLowerCase()))}`
       : undefined,
-    itemsLine(events),
+    itemsLine(topEvents),
     orderId === undefined ? undefined : `Order number ${orderId}`,
     personalLine(events),
   ];
   return lines.filter((line): line is string => line !== undefined);
 }
 
-/** Return what each network was told, in the networks list's order, most revealing first within ties. */
+/** Return what each network was told, the most revealing first, then in the networks' own order. */
 export function networkSummaries(entries: readonly ReceiptEntry[]): NetworkSummary[] {
-  const summaries: NetworkSummary[] = [];
-  for (const network of AD_NETWORKS) {
-    const networkEntries = entries.filter((entry) => entry.event.networkId === network.id);
+  const summaries: Array<{ stepRank: number; summary: NetworkSummary }> = [];
+  for (const networkId of NETWORK_IDS_IN_ORDER) {
+    const networkEntries = entries.filter((entry) => entry.event.networkId === networkId);
     if (networkEntries.length === 0) {
       continue;
     }
-    const events = networkEntries.map((entry) => entry.event);
+    const stopped = networkEntries.filter((entry) => entry.status === "stopped");
+    const notStopped = networkEntries.filter((entry) => entry.status !== "stopped");
+    const isPartlyStopped = stopped.length > 0 && notStopped.length > 0;
+    const topStep = mostRevealingStep(networkEntries.map((entry) => entry.event.step));
     summaries.push({
-      networkId: network.id,
-      displayName: networkById(network.id).displayName,
-      statusLabel: statusLabelOf(networkEntries),
-      isAllStopped: networkEntries.every((entry) => entry.status === "stopped"),
-      mostRevealingStep: mostRevealingStep(events.map((event) => event.step)),
-      lines: linesOfEvents(events),
+      stepRank: STEPS_MOST_REVEALING_FIRST.indexOf(topStep),
+      summary: {
+        networkId,
+        displayName: NETWORK_NAMES[networkId],
+        statusLabel: statusLabelOf(networkEntries),
+        isAllStopped: notStopped.length === 0,
+        lines: linesOfEvents(
+          (isPartlyStopped ? stopped : networkEntries).map((entry) => entry.event),
+        ),
+        ...(isPartlyStopped
+          ? { sentLines: linesOfEvents(notStopped.map((entry) => entry.event)) }
+          : {}),
+      },
     });
   }
-  return summaries.sort(
-    (first, second) =>
-      STEPS_MOST_REVEALING_FIRST.indexOf(first.mostRevealingStep) -
-      STEPS_MOST_REVEALING_FIRST.indexOf(second.mostRevealingStep),
+  return summaries
+    .sort((first, second) => first.stepRank - second.stepRank)
+    .map(({ summary }) => summary);
+}
+
+/** True when an entry says something about buying: by itself, or by the page it was sent from. */
+function isAboutBuying(entry: ReceiptEntry): boolean {
+  return (
+    isBuyingStep(entry.event.step) ||
+    (entry.isCheckoutPage && isBuyingStepAtCheckout(entry.event.step))
   );
+}
+
+/** Return "1 ad network" or "4 ad networks". */
+function networkCountWords(count: number): string {
+  return count === 1 ? "1 ad network" : `${count} ad networks`;
 }
 
 /** The badge's number and tooltip for a tab. */
@@ -254,47 +369,64 @@ export interface BadgeView {
 
 /** Return the badge for a receipt: networks told about buying, not about browsing. */
 export function badgeView(receipt: TabReceipt | undefined): BadgeView {
-  const checkoutEntries = (receipt?.entries ?? []).filter((entry) =>
-    isCheckoutStep(entry.event.step),
-  );
-  const summaries = networkSummaries(checkoutEntries);
+  const summaries = networkSummaries((receipt?.entries ?? []).filter(isAboutBuying));
   if (summaries.length === 0) {
-    return {
-      text: "",
-      title: "Checkout Snitch: no ad network was told about your shopping on this tab.",
-    };
+    return { text: "", title: "Checkout Snitch" };
   }
   const stoppedCount = summaries.filter((summary) => summary.isAllStopped).length;
-  const networkWords = summaries.length === 1 ? "1 ad network" : `${summaries.length} ad networks`;
-  const stoppedWords =
-    stoppedCount === summaries.length
-      ? "All stopped."
-      : `${stoppedCount} stopped, ${summaries.length - stoppedCount} not.`;
+  const partlyCount = summaries.filter((summary) => summary.sentLines !== undefined).length;
+  const otherCount = summaries.length - stoppedCount - partlyCount;
+  const outcomes = [
+    stoppedCount > 0 ? `${stoppedCount} stopped` : undefined,
+    partlyCount > 0 ? `${partlyCount} partly stopped` : undefined,
+    otherCount > 0 ? `${otherCount} not stopped` : undefined,
+  ].filter((outcome) => outcome !== undefined);
   return {
     text: String(summaries.length),
-    title: `Checkout Snitch: ${networkWords} tried to see your shopping on this tab. ${stoppedWords}`,
+    title: `Checkout Snitch: ${networkCountWords(summaries.length)} tried to see your shopping on this tab. ${
+      stoppedCount === summaries.length ? "All stopped" : outcomes.join(", ")
+    }.`,
   };
 }
 
 /** True when a receipt holds a purchase. */
 export function hasPurchase(receipt: TabReceipt | undefined): boolean {
-  return (receipt?.entries ?? []).some((entry) => entry.event.step === "purchase");
+  return purchaseEntries(receipt).length > 0;
 }
 
-/** The order-page note's sentence, from the purchase's networks. */
+/** True when the page that last sent something reported a purchase. */
+export function hasPurchaseOnLastPage(receipt: TabReceipt | undefined): boolean {
+  return purchaseEntries(receipt).some((entry) => entry.pageNumber === receipt?.pageNumber);
+}
+
+/**
+ * Return the entries of the receipt's order: from its checkout up to the last page that reported
+ * the purchase, without the browsing before it or after it.
+ */
+export function orderEntries(receipt: TabReceipt): ReceiptEntry[] {
+  const lastOrderPage = Math.max(0, ...purchaseEntries(receipt).map((entry) => entry.pageNumber));
+  return receipt.entries.filter(
+    (entry) =>
+      entry.pageNumber <= lastOrderPage && entry.event.step !== "cart" && isAboutBuying(entry),
+  );
+}
+
+/** Return the order-page note's sentence, about what the order page itself sent. */
 export function orderNoteText(receipt: TabReceipt): string {
+  const orderPages = new Set(purchaseEntries(receipt).map((entry) => entry.pageNumber));
   const summaries = networkSummaries(
-    receipt.entries.filter((entry) => isCheckoutStep(entry.event.step)),
+    orderEntries(receipt).filter((entry) => orderPages.has(entry.pageNumber)),
   );
   const stoppedCount = summaries.filter((summary) => summary.isAllStopped).length;
-  const sentCount = summaries.length - stoppedCount;
-  const networkWords = (count: number): string =>
-    count === 1 ? "1 ad network" : `${count} ad networks`;
+  const sentCount = summaries.filter(
+    (summary) => !summary.isAllStopped && summary.statusLabel !== NEVER_ARRIVED_LABEL,
+  ).length;
   if (sentCount === 0) {
-    return `Stopped ${networkWords(stoppedCount)} from seeing this order.`;
+    return stoppedCount === 0
+      ? "No ad network received this order from your browser."
+      : `Stopped your browser telling ${networkCountWords(stoppedCount)} about this order.`;
   }
-  if (stoppedCount === 0) {
-    return `This order was sent to ${networkWords(sentCount)}.`;
-  }
-  return `Stopped ${networkWords(stoppedCount)}; ${sentCount} still saw this order.`;
+  return stoppedCount === 0
+    ? `Your browser sent this order to ${networkCountWords(sentCount)}.`
+    : `Stopped ${networkCountWords(stoppedCount)}. ${sentCount} still saw this order.`;
 }

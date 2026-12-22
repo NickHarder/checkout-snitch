@@ -4,11 +4,10 @@
  * with the family's brand codes (the icon in the corner from the first frame, the subtract blade
  * that cuts the old thing in two, the shared end card with "An extension by Nick Harder"):
  *
- * - `promo-trailer.mp4`: 40 seconds, 1920x1080, with music (`tools/promo-music.ts`, in A major),
+ * - `promo-trailer.mp4`: 30 seconds, 1920x1080, with music (`tools/promo-music.ts`, in A major),
  *   for the listing's YouTube video: an order page, and what four ad networks were told about it,
- *   slip by slip ("Four ad networks heard about it."); the popup's receipt; the subtract, which
- *   cuts the sent receipt in two and brings in the stopped one; past receipts; the eight networks;
- *   the end card.
+ *   slip by slip ("Four ad networks heard about it."); the subtract, which cuts the popup's Sent
+ *   receipt in two and brings in the Stopped one; a past receipt; the eight networks; the end card.
  * - `promo-video.mp4`: 15 seconds, 1280x720, with music, for X and LinkedIn: the slips, the
  *   subtract, the end card.
  * - `promo-short.mp4`: the same 15 seconds upright, 1080x1920, for Shorts, Reels and TikTok.
@@ -24,10 +23,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { AD_NETWORKS } from "../src/networks.ts";
+import { NETWORK_NAMES } from "../src/network-names.ts";
 import { beatSeconds, type MusicPlan, promoMusicWav } from "./promo-music.ts";
-import { takeShots } from "./promo-shots.ts";
+import { POPUP_CARD_PAIRS, takeShots } from "./promo-shots.ts";
 import {
+  cameraMovedIn,
   cornerIconHtml,
   cornerIconShown,
   endCardAnimations,
@@ -95,7 +95,7 @@ const SLIPS: ReadonlyArray<{ network: string; line: string }> = [
 ];
 
 /** The scenes, in order; a cut plays some of them. */
-const SCENE_NAMES = ["leak", "hold", "swap", "control", "networks", "close"] as const;
+const SCENE_NAMES = ["leak", "swap", "control", "networks", "close"] as const;
 type SceneName = (typeof SCENE_NAMES)[number];
 
 /** A cut of the video: when each scene starts and ends, its stage, its size and its file. */
@@ -111,21 +111,20 @@ interface Cut {
 /** The trailer: the plan's beat sheet. */
 const TRAILER_CUT: Cut = {
   fileName: "promo-trailer.mp4",
-  totalSeconds: 40,
+  totalSeconds: 30,
   upright: false,
   scale: 1.5,
   sceneSeconds: {
-    leak: [0, 8],
-    hold: [8, 14],
-    swap: [14, 21],
-    control: [21, 27],
-    networks: [27, 33],
-    close: [33, 40],
+    leak: [0, 5],
+    swap: [5, 13],
+    control: [13, 19],
+    networks: [19, 25],
+    close: [25, 30],
   },
 };
 
 /** The 15-second cuts: the slips, the swap, the end card. */
-const SHORT_SCENES = { leak: [0, 5.5], swap: [5.5, 10], close: [10, 15] } as const;
+const SHORT_SCENES = { leak: [0, 4], swap: [4, 10], close: [10, 15] } as const;
 const SHORT_CUT: Cut = {
   fileName: "promo-video.mp4",
   totalSeconds: 15,
@@ -142,7 +141,7 @@ const UPRIGHT_CUT: Cut = {
 };
 
 /** The swap scene's moments, in seconds from its start in the trailer. */
-const SWAP_MOMENTS = { subtract: 1.5, after: 2.1, sub: 4.1 } as const;
+const SWAP_MOMENTS = { subtract: 0.8, after: 1.4, sub: 3.4 } as const;
 
 /** How long `flownIn` and `slammedIn` take to land, in seconds (`tools/promo-stage.ts`). */
 const FLY_IN_SECONDS = 0.5;
@@ -184,13 +183,12 @@ interface Layout {
   readonly width: number;
   readonly height: number;
   readonly captionTop: number;
-  readonly captionSize: number;
   /** The order page's window. */
   readonly page: { left: number; top: number; width: number };
   /** The slips' column: its left, its first top, the step between slips and its width. */
   readonly slips: { left: number; top: number; step: number; width: number };
-  /** The receipt card of the swap scene. */
-  readonly receipt: { left: number; top: number; width: number };
+  /** The popup's cards in the swap scene: their top, how much they are enlarged, and the gap between the pairs. */
+  readonly cards: { top: number; scale: number; gap: number };
   /** Where the line under the picture goes. */
   readonly subTop: number;
 }
@@ -199,20 +197,18 @@ const WIDE_LAYOUT: Layout = {
   width: stageSize.width,
   height: stageSize.height,
   captionTop: 56,
-  captionSize: 54,
   page: { left: 60, top: 170, width: 640 },
   slips: { left: 740, top: 176, step: 98, width: 480 },
-  receipt: { left: 250, top: 160, width: 780 },
+  cards: { top: 156, scale: 1.6, gap: 28 },
   subTop: 610,
 };
 const UPRIGHT_LAYOUT: Layout = {
   width: uprightStageSize.width,
   height: uprightStageSize.height,
   captionTop: 150,
-  captionSize: 50,
   page: { left: 40, top: 330, width: 640 },
   slips: { left: 60, top: 740, step: 96, width: 600 },
-  receipt: { left: 30, top: 380, width: 660 },
+  cards: { top: 320, scale: 1.5, gap: 0 },
   subTop: 1140,
 };
 
@@ -228,26 +224,34 @@ function slipHtml(
     <span class="slip-network">${slip.network}</span><span class="slip-line">${slip.line}</span></div>`;
 }
 
-/** The receipt card of the swap scene: every slip with a Sent or Stopped chip. */
-function receiptCardHtml(id: string, layout: Layout, isStopped: boolean): string {
-  const rows = SLIPS.map(
-    (
-      slip,
-    ) => `<div class="row"><span class="row-network">${slip.network}</span><span class="row-line">${slip.line}</span>
-      <span class="chip ${isStopped ? "stopped" : "sent"}">${isStopped ? "\u2713 Stopped" : "\u2197 Sent"}</span></div>`,
-  ).join("");
-  const title = isStopped ? "Kept in your browser" : "What this order told ad networks";
-  return `<div class="at receipt" id="${id}" style="left:${layout.receipt.left}px;top:${layout.receipt.top}px;width:${layout.receipt.width}px;${isStopped ? "opacity:0" : ""}">
-    <div class="receipt-title">${title}</div>${rows}</div>`;
+/** The box the swap scene's cards fill: the pairs side by side on a wide stage, stacked upright. */
+function cardsBox(
+  layout: Layout,
+  upright: boolean,
+): Record<"left" | "top" | "width" | "height", number> {
+  const { top, scale, gap } = layout.cards;
+  const [first, second] = POPUP_CARD_PAIRS;
+  const width = upright ? first.width * scale : (first.width + second.width) * scale + gap;
+  const height = upright ? (first.height + second.height) * scale : first.height * scale;
+  return { left: (layout.width - width) / 2, top, width, height };
 }
 
-/** The popup's cards, cropped from the shot, at a scale. */
-function popupCardsHtml(id: string, left: number, top: number, scale: number): string {
-  const popupSize = cssSizeOf(shots.popupStopped);
-  const crop = { y: 128, height: 380 };
-  return `<div class="at window pop" id="${id}" style="left:${left}px;top:${top}px;width:${popupSize.width * scale}px;height:${crop.height * scale}px;overflow:hidden">
-    <img alt="" src="${dataAddressOf(shots.popupStopped, "image/png")}" style="position:absolute;left:0;top:${-crop.y * scale}px;width:${popupSize.width * scale}px"></div>`;
+/** The popup's four cards, from a picture of the real popup, as one element the blade can cut. */
+function popupCardsHtml(id: string, popup: Buffer, layout: Layout, upright: boolean): string {
+  const { scale, gap } = layout.cards;
+  const box = cardsBox(layout, upright);
+  const pairs = POPUP_CARD_PAIRS.map(
+    (
+      crop,
+    ) => `<div${upright ? "" : ' class="window"'} style="position:relative;overflow:hidden;flex:none;width:${crop.width * scale}px;height:${crop.height * scale}px">
+    <img alt="" src="${dataAddressOf(popup, "image/png")}" style="position:absolute;left:${-crop.x * scale}px;top:${-crop.y * scale}px;width:${cssSizeOf(popup).width * scale}px"></div>`,
+  ).join("");
+  return `<div class="at${upright ? " window" : ""}" id="${id}" style="left:${box.left}px;top:${box.top}px;width:${box.width}px;display:flex;align-items:flex-start;gap:${gap}px;flex-direction:${upright ? "column" : "row"}">${pairs}</div>`;
 }
+
+/** The part of the past receipt the control scene shows: the order and what Meta was told. */
+const RECEIPT_CROP = { width: 592, height: 248 } as const;
+const RECEIPT_SCALE = 1.6;
 
 /** The stage for a layout: every scene, the corner icon. */
 function stageHtmlOf(layout: Layout, upright: boolean): string {
@@ -255,29 +259,15 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
     `<div class="at centered caption pop" id="${id}" style="top:${layout.captionTop}px;${extraStyle}">${text}</div>`;
   const pageHeight =
     (layout.page.width * cssSizeOf(shots.orderPage).height) / cssSizeOf(shots.orderPage).width;
-  const strokeBox = {
-    left: layout.receipt.left,
-    top: layout.receipt.top + 40,
-    width: layout.receipt.width,
-    height: 300,
-  };
+  const strokeBox = cardsBox(layout, upright);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
   ${familyFontFaceCss(REPOSITORY_ROOT)}
   ${familyStageCss(layout.width, layout.height)}
-  .caption { font-size: ${layout.captionSize}px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.08; padding: 0 40px; }
-  .sub { font-size: 27px; font-weight: 500; color: ${MUTED_COLOR}; line-height: 1.35; padding: 0 40px; }
-  .window { border-radius: 14px; overflow: hidden; box-shadow: 0 24px 60px rgba(40, 36, 28, .22); background: #fff; }
+  /* The blade's clip cuts a shadow off square, so the receipt it cuts has none. */
+  #swap-sent, #swap-sent .window, #swap-sent-slice-b, #swap-sent-slice-b .window { box-shadow: none; }
   .slip { background: #fff; border-radius: 14px; border-left: 8px solid ${ACCENT_COLOR}; padding: 14px 20px; box-shadow: 0 14px 34px rgba(40, 36, 28, .16); }
   .slip-network { display: block; font-size: 20px; font-weight: 700; color: ${MUTED_COLOR}; }
   .slip-line { display: block; font-size: 28px; font-weight: 700; }
-  .receipt { background: #fff; border-radius: 20px; padding: 22px 30px 18px; box-shadow: 0 24px 60px rgba(40, 36, 28, .22); }
-  .receipt-title { font-size: 22px; font-weight: 700; color: ${MUTED_COLOR}; margin-bottom: 8px; }
-  .row { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-top: 1px solid #e4ded1; font-size: ${upright ? 24 : 26}px; }
-  .row-network { flex: 0 0 ${upright ? 140 : 170}px; font-weight: 800; }
-  .row-line { flex: 1; font-weight: 500; }
-  .chip { flex: none; font-size: ${upright ? 18 : 20}px; font-weight: 700; padding: 4px 14px; border-radius: 999px; border: 2px solid ${ACCENT_COLOR}; }
-  .chip.stopped { background: ${ACCENT_COLOR}; color: #fff; }
-  .net { display: inline-block; margin: 10px 12px; padding: 16px 28px; border-radius: 999px; background: #fff; font-size: 34px; font-weight: 700; box-shadow: 0 10px 30px rgba(40, 36, 28, .14); }
 </style></head><body>
   ${cornerIconHtml(BRAND)}
 
@@ -289,21 +279,9 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
     <div class="at centered sub pop" id="leak-sub" style="top:${layout.subTop}px">The total, the items, the order number, your email.</div>
   </div>
 
-  ${
-    upright
-      ? ""
-      : `<div class="scene" id="hold">
-    <div class="at" style="left:80px;top:170px;width:560px">
-      <div class="caption pop" id="hold-caption" style="padding:0">Checkout Snitch shows you the receipt.</div>
-      <div class="sub pop" id="hold-sub" style="padding:0;margin-top:32px">Network by network, in plain words.</div>
-    </div>
-    ${popupCardsHtml("hold-popup", 700, 70, 1.55)}
-  </div>`
-  }
-
   <div class="scene" id="swap">
-    ${receiptCardHtml("swap-sent", layout, false)}
-    ${receiptCardHtml("swap-stopped", layout, true)}
+    ${popupCardsHtml("swap-sent", shots.popupSent, layout, upright)}
+    <div class="at" id="swap-camera" style="inset:0">${popupCardsHtml("swap-stopped", shots.popupStopped, layout, upright)}</div>
     ${subtractStrokeHtml("swap-stroke", BRAND, strokeBox)}
     ${caption("swap-caption", BRAND.tagline)}
     <div class="at centered sub pop" id="swap-sub" style="top:${layout.subTop}px">Stopped before it leaves your browser.</div>
@@ -314,16 +292,21 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
       ? ""
       : `<div class="scene" id="control">
     ${caption("control-caption", "Keep a receipt of every order.")}
-    <img class="at window pop" id="control-page" alt="" src="${dataAddressOf(shots.pastReceipts, "image/png")}" style="left:320px;top:150px;width:640px">
-    <div class="at centered sub pop" id="control-sub" style="top:${layout.subTop}px">Allow a shop in one click if its checkout sticks.</div>
+    <div class="at window pop" id="control-receipt" style="left:${(layout.width - RECEIPT_CROP.width * RECEIPT_SCALE) / 2}px;top:176px;width:${RECEIPT_CROP.width * RECEIPT_SCALE}px;height:${RECEIPT_CROP.height * RECEIPT_SCALE}px"><img id="control-receipt-picture" alt="" src="${dataAddressOf(shots.pastReceipt, "image/png")}" style="position:absolute;left:0;top:0;width:${RECEIPT_CROP.width * RECEIPT_SCALE}px"></div>
+    <div class="at centered sub pop" id="control-sub" style="top:${layout.subTop}px">Thirty days, in your browser. Forget any of them.</div>
   </div>
 
   <div class="scene" id="networks">
-    ${caption("networks-caption", "Eight ad networks. Any shop.")}
+    ${caption("networks-caption", "Eight ad networks, stopped.")}
     <div class="at centered" style="top:200px;padding:0 100px">
-      ${AD_NETWORKS.map((network, networkIndex) => `<span class="net pop" id="net-${networkIndex}">${network.displayName}</span>`).join("")}
+      ${Object.values(NETWORK_NAMES)
+        .map(
+          (networkName, networkIndex) =>
+            `<span class="place pop" id="net-${networkIndex}">${networkName}</span>`,
+        )
+        .join("")}
     </div>
-    <div class="at centered sub pop" id="networks-sub" style="top:${layout.subTop}px">Stopped on checkout and order pages.</div>
+    <div class="at centered sub pop" id="networks-sub" style="top:480px">Checkout stuck? Let that shop send with one switch.</div>
   </div>`
   }
 
@@ -364,9 +347,9 @@ function animationsOf(cut: Cut): StageAnimation[] {
     animations.push(sceneShown(`#${sceneName}`, startSeconds, endSeconds, cut.totalSeconds));
     if (sceneName === "leak") {
       // Each slip at least eight frames after the last, so they read as a sequence.
-      const slipGap = Math.max(8 / 30, 0.7 * pace);
-      const slipAt = (slipIndex: number): number => at(1.4) + slipIndex * slipGap;
-      const countAt = slipAt(SLIPS.length) + 0.2 * pace;
+      const slipGap = Math.max(8 / 30, 0.45 * pace);
+      const slipAt = (slipIndex: number): number => at(0.5) + slipIndex * slipGap;
+      const countAt = slipAt(SLIPS.length) + 0.1 * pace;
       animations.push(shownUntil("#leak-question", startSeconds, countAt));
       SLIPS.forEach((_slip, slipIndex) => {
         animations.push(
@@ -376,11 +359,6 @@ function animationsOf(cut: Cut): StageAnimation[] {
       animations.push(slammedIn("#leak-count", countAt));
       animations.push(poppedIn("#leak-sub", countAt + 0.6 * pace));
     }
-    if (sceneName === "hold") {
-      animations.push(shownOnCut("#hold-caption", startSeconds));
-      animations.push(poppedIn("#hold-popup", at(0.4), "translateY(60px) scale(.94)"));
-      animations.push(poppedIn("#hold-sub", at(1.8)));
-    }
     if (sceneName === "swap") {
       const subtractAt = at(SWAP_MOMENTS.subtract);
       animations.push(...subtractAnimations("swap-stroke", subtractAt, ["#swap-sent"]));
@@ -389,18 +367,26 @@ function animationsOf(cut: Cut): StageAnimation[] {
       const landsAt = at(SWAP_MOMENTS.after) + FLY_IN_SECONDS;
       animations.push(slammedIn("#swap-caption", landsAt - SLAM_SECONDS));
       animations.push(poppedIn("#swap-sub", at(SWAP_MOMENTS.sub)));
+      // Then the camera goes in a little, so the picture keeps moving while it is read.
+      const cameraStarts = at(SWAP_MOMENTS.sub) + 1;
+      animations.push(
+        cameraMovedIn("#swap-camera", cameraStarts, cameraStarts + 1.6, { x: 50, y: 22 }, 1.06),
+      );
     }
     if (sceneName === "control") {
       animations.push(shownOnCut("#control-caption", startSeconds));
-      animations.push(poppedIn("#control-page", at(0.4), "translateY(60px) scale(.94)"));
-      animations.push(poppedIn("#control-sub", at(2)));
+      animations.push(poppedIn("#control-receipt", at(0.4), "translateY(60px) scale(.94)"));
+      animations.push(poppedIn("#control-sub", at(1.8)));
+      animations.push(
+        cameraMovedIn("#control-receipt-picture", at(2.6), at(4.2), { x: 0, y: 55 }, 1.35),
+      );
     }
     if (sceneName === "networks") {
       animations.push(shownOnCut("#networks-caption", startSeconds));
-      AD_NETWORKS.forEach((_network, networkIndex) => {
-        animations.push(poppedIn(`#net-${networkIndex}`, at(0.6 + networkIndex * 0.3)));
+      Object.keys(NETWORK_NAMES).forEach((_networkId, networkIndex) => {
+        animations.push(poppedIn(`#net-${networkIndex}`, at(0.5 + networkIndex * 0.25)));
       });
-      animations.push(poppedIn("#networks-sub", at(3.4)));
+      animations.push(poppedIn("#networks-sub", at(3.2)));
     }
     if (sceneName === "close") {
       animations.push(...endCardAnimations(startSeconds, BRAND.detail !== null));

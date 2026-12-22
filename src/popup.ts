@@ -4,7 +4,7 @@
  */
 import { siteOf } from "./checkout-address.ts";
 import { popupView } from "./popup-view.ts";
-import type { TabReceipt } from "./receipt.ts";
+import type { NetworkSummary, TabReceipt } from "./receipt.ts";
 import {
   ALLOWED_SITES_KEY,
   allowedSitesWith,
@@ -12,7 +12,8 @@ import {
   STOP_SWITCH_KEY,
   settingsFrom,
 } from "./settings.ts";
-import { receiptKey } from "./tab-keys.ts";
+import { statusClassName, summaryLineElements } from "./summary-lines.ts";
+import { openedBeforeKey, receiptKey } from "./tab-keys.ts";
 
 /** Thrown when the popup's page lacks an element its script draws into. */
 class PopupElementMissingError extends Error {
@@ -36,7 +37,7 @@ const switchNote = popupElement("switch-note", HTMLParagraphElement);
 const tabHeading = popupElement("tab-heading", HTMLHeadingElement);
 const cardList = popupElement("cards", HTMLUListElement);
 const emptyLine = popupElement("empty", HTMLParagraphElement);
-const allowRow = popupElement("allow-row", HTMLDivElement);
+const allowRow = popupElement("allow-row", HTMLElement);
 const allowLabel = popupElement("allow-label", HTMLSpanElement);
 const allowSwitch = popupElement("allow-switch", HTMLButtonElement);
 const noteSwitch = popupElement("note-switch", HTMLButtonElement);
@@ -64,44 +65,44 @@ async function activeTab(): Promise<{ tabId: number | undefined; site: string }>
 /** The site the popup was opened on, once read. */
 let currentSite = "";
 
+/** Build one network's card. */
+function cardElement(card: NetworkSummary): HTMLLIElement {
+  const item = document.createElement("li");
+  item.className = "card";
+  const head = document.createElement("div");
+  head.className = "card-head";
+  const network = document.createElement("span");
+  network.className = "network";
+  network.textContent = card.displayName;
+  const status = document.createElement("span");
+  status.className = `status ${statusClassName(card)}`;
+  status.textContent = card.statusLabel;
+  head.append(network, status);
+  item.append(head, ...summaryLineElements(card));
+  return item;
+}
+
 /** Read storage and draw the popup. */
 async function draw(): Promise<void> {
   const { tabId, site } = await activeTab();
   currentSite = site;
   const settings = settingsFrom(await chrome.storage.local.get(null));
-  const key = tabId === undefined ? "" : receiptKey(tabId);
-  const storedSession = key === "" ? {} : await chrome.storage.session.get(key);
-  const view = popupView(settings, site, storedSession[key] as TabReceipt | undefined);
+  const receiptAt = receiptKey(tabId ?? -1);
+  const openedBeforeAt = openedBeforeKey(tabId ?? -1);
+  const storedSession = await chrome.storage.session.get([receiptAt, openedBeforeAt]);
+  const view = popupView(
+    settings,
+    site,
+    storedSession[receiptAt] as TabReceipt | undefined,
+    storedSession[openedBeforeAt] === true,
+  );
   showSwitch(stopSwitch, view.stopIsOn);
   switchNote.textContent = view.switchNote;
   tabHeading.textContent = view.tabHeading;
-  cardList.replaceChildren(
-    ...view.cards.map((card) => {
-      const item = document.createElement("li");
-      item.className = "card";
-      const head = document.createElement("div");
-      head.className = "card-head";
-      const network = document.createElement("span");
-      network.className = "network";
-      network.textContent = card.displayName;
-      const status = document.createElement("span");
-      status.className = `status ${card.isAllStopped ? "stopped" : card.statusLabel === "Sent" ? "sent" : ""}`;
-      status.textContent = card.statusLabel;
-      head.append(network, status);
-      item.append(head);
-      for (const [lineIndex, line] of card.lines.entries()) {
-        const lineElement = document.createElement("span");
-        const isPersonal = line.startsWith("Your ");
-        lineElement.className = `line${lineIndex === 0 ? " headline" : ""}${isPersonal ? " personal" : ""}`;
-        lineElement.textContent = line;
-        item.append(lineElement);
-      }
-      return item;
-    }),
-  );
+  cardList.replaceChildren(...view.cards.map(cardElement));
   emptyLine.textContent = view.emptyText;
   emptyLine.hidden = view.cards.length > 0;
-  allowRow.hidden = view.site === "";
+  allowRow.hidden = !view.canAllowSite;
   allowLabel.textContent = `Allow ${view.site} to send`;
   showSwitch(allowSwitch, view.isSiteAllowed);
   showSwitch(noteSwitch, view.showOrderNote);
@@ -148,5 +149,7 @@ draw().catch((error: unknown) => {
 });
 
 chrome.storage.onChanged.addListener(() => {
-  void draw();
+  void draw().catch((error: unknown) => {
+    console.error("Checkout Snitch could not redraw the popup:", error);
+  });
 });

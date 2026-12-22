@@ -1,9 +1,16 @@
 /**
  * The past receipts page: each saved purchase, newest first, folded to its shop, date, total and
- * which networks were stopped or sent; unfolded to what each network was told. "Forget all
- * receipts" deletes them at once and offers one undo instead of asking first.
+ * which networks were stopped or sent; unfolded to what each network was told. Forgetting one
+ * receipt, or all of them, happens at once and offers one undo instead of asking first.
  */
-import { PAST_RECEIPTS_KEY, type PastReceipt, pastReceiptsFrom } from "./past-receipts.ts";
+import {
+  keptPastReceipts,
+  PAST_RECEIPTS_KEY,
+  type PastReceipt,
+  pastReceiptsFrom,
+  pastReceiptsRestored,
+} from "./past-receipts.ts";
+import { statusClassName, summaryLineElements } from "./summary-lines.ts";
 
 /** Thrown when the page lacks an element its script draws into. */
 class PageElementMissingError extends Error {
@@ -30,7 +37,25 @@ const undoButton = pageElement("undo", HTMLButtonElement);
 const saidLine = pageElement("said", HTMLSpanElement);
 
 /** The receipts just forgotten, kept until the page closes so Undo can put them back. */
-let forgottenReceipts: PastReceipt[] = [];
+let forgottenReceipts: readonly PastReceipt[] = [];
+
+/** Read the receipts still within their 30 days. */
+async function readPastReceipts(): Promise<PastReceipt[]> {
+  const stored = await chrome.storage.local.get(PAST_RECEIPTS_KEY);
+  return keptPastReceipts(pastReceiptsFrom(stored[PAST_RECEIPTS_KEY]), Date.now());
+}
+
+/** Forget the receipts a test picks, say so, and offer to undo it. */
+async function forget(isForgotten: (receipt: PastReceipt) => boolean, said: string): Promise<void> {
+  const pastReceipts = await readPastReceipts();
+  forgottenReceipts = pastReceipts.filter(isForgotten);
+  await chrome.storage.local.set({
+    [PAST_RECEIPTS_KEY]: pastReceipts.filter((receipt) => !isForgotten(receipt)),
+  });
+  saidLine.textContent = said;
+  undoButton.hidden = false;
+  undoButton.focus();
+}
 
 /** Write a time as a shopper reads it: "Dec 19, 2026, 6:40 AM". */
 function whenText(timeMilliseconds: number): string {
@@ -66,7 +91,7 @@ function receiptElement(receipt: PastReceipt): HTMLDetailsElement {
   chips.className = "chips";
   for (const network of receipt.networks) {
     const chip = document.createElement("span");
-    chip.className = `chip ${network.isAllStopped ? "stopped" : network.statusLabel === "Sent" ? "sent" : ""}`;
+    chip.className = `chip ${statusClassName(network)}`;
     chip.textContent = `${network.displayName}: ${network.statusLabel}`;
     chips.append(chip);
   }
@@ -77,59 +102,83 @@ function receiptElement(receipt: PastReceipt): HTMLDetailsElement {
     const item = document.createElement("li");
     const name = document.createElement("span");
     name.className = "line name";
-    name.textContent = `${network.displayName} was told (${network.statusLabel.toLowerCase()})`;
-    item.append(name);
-    for (const line of network.lines) {
-      const lineElement = document.createElement("span");
-      lineElement.className = "line";
-      lineElement.textContent = line;
-      item.append(lineElement);
-    }
+    name.textContent = `${network.displayName}: ${network.statusLabel}`;
+    item.append(name, ...summaryLineElements(network));
     networkList.append(item);
   }
-  details.append(summary, networkList);
+  const forgetOneButton = document.createElement("button");
+  forgetOneButton.type = "button";
+  forgetOneButton.className = "forget-one";
+  forgetOneButton.textContent = "Forget this receipt";
+  forgetOneButton.addEventListener("click", () => {
+    void forget(
+      (candidate) => candidate.id === receipt.id,
+      `Receipt from ${receipt.site} forgotten.`,
+    );
+  });
+  details.append(summary, networkList, forgetOneButton);
   return details;
 }
 
-/** Read the receipts and draw them, opening the one the address names. */
+/** The receipts as last drawn, so a change that alters nothing shown leaves the page alone. */
+let drawnText = "";
+
+/** Read the receipts and draw them, leaving open the ones the reader had opened. */
 async function draw(): Promise<void> {
-  const stored = await chrome.storage.local.get(PAST_RECEIPTS_KEY);
-  const pastReceipts = pastReceiptsFrom(stored[PAST_RECEIPTS_KEY]);
-  receiptList.replaceChildren(...pastReceipts.map(receiptElement));
+  const pastReceipts = await readPastReceipts();
+  const pastReceiptsText = JSON.stringify(pastReceipts);
+  if (pastReceiptsText !== drawnText) {
+    drawnText = pastReceiptsText;
+    const openIds = new Set(
+      [...receiptList.querySelectorAll("details[open]")].map((details) => details.id),
+    );
+    receiptList.replaceChildren(...pastReceipts.map(receiptElement));
+    for (const details of receiptList.querySelectorAll("details")) {
+      details.open = openIds.has(details.id);
+    }
+  }
   emptyLine.hidden = pastReceipts.length > 0;
   forgetButton.hidden = pastReceipts.length === 0;
   forgetRow.hidden = pastReceipts.length === 0 && forgottenReceipts.length === 0;
-  const namedId = decodeURIComponent(location.hash.slice(1));
-  const named = namedId === "" ? null : document.getElementById(`receipt-${namedId}`);
+}
+
+/** Open the receipt the address names, which is how the order-page note links here. */
+function openNamedReceipt(): void {
+  const named = document.getElementById(`receipt-${decodeURIComponent(location.hash.slice(1))}`);
   if (named instanceof HTMLDetailsElement) {
     named.open = true;
     named.scrollIntoView({ block: "center" });
   }
 }
 
+/** Say on the page that the receipts could not be read. */
+function showReadError(error: unknown): void {
+  console.error("Checkout Snitch could not read past receipts:", error);
+  emptyLine.hidden = false;
+  emptyLine.textContent = "Couldn't read past receipts. Try reloading.";
+}
+
 forgetButton.addEventListener("click", () => {
-  void (async () => {
-    const stored = await chrome.storage.local.get(PAST_RECEIPTS_KEY);
-    forgottenReceipts = pastReceiptsFrom(stored[PAST_RECEIPTS_KEY]);
-    await chrome.storage.local.remove(PAST_RECEIPTS_KEY);
-    saidLine.textContent = "All receipts forgotten.";
-    undoButton.hidden = false;
-    await draw();
-  })();
+  void forget(() => true, "All receipts forgotten.");
 });
 
 undoButton.addEventListener("click", () => {
   void (async () => {
-    await chrome.storage.local.set({ [PAST_RECEIPTS_KEY]: forgottenReceipts });
+    const restored = pastReceiptsRestored(await readPastReceipts(), forgottenReceipts, Date.now());
+    const wordForThem = forgottenReceipts.length === 1 ? "Receipt" : "Receipts";
+    await chrome.storage.local.set({ [PAST_RECEIPTS_KEY]: restored });
     forgottenReceipts = [];
     undoButton.hidden = true;
-    saidLine.textContent = "Receipts back.";
-    await draw();
+    saidLine.textContent = `${wordForThem} back.`;
+    forgetButton.hidden = false;
+    forgetButton.focus();
   })();
 });
 
-draw().catch((error: unknown) => {
-  console.error("Checkout Snitch could not read past receipts:", error);
-  emptyLine.hidden = false;
-  emptyLine.textContent = "Couldn't read past receipts. Try reloading.";
+chrome.storage.onChanged.addListener((changes) => {
+  if (PAST_RECEIPTS_KEY in changes) {
+    draw().catch(showReadError);
+  }
 });
+
+draw().then(openNamedReceipt).catch(showReadError);
