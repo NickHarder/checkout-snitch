@@ -4,8 +4,10 @@ import {
   entranceNearMisses,
   formatProblems,
   poppedIn,
+  readingSeconds,
   type StageAnimation,
   sceneShown,
+  shownPlainly,
   subtractAnimations,
 } from "../tools/promo-stage.ts";
 
@@ -36,7 +38,7 @@ describe("the family's video format", () => {
     ]);
   });
   it("refuses a late blade, a still hook and a late end card", () => {
-    expect(formatProblems(cutWith({ bladeSeconds: 5.5 }))[0]).toContain("subtract blade");
+    expect(formatProblems(cutWith({ bladeSeconds: 7.5 }))[0]).toContain("subtract blade");
     expect(formatProblems(cutWith({ hookSeconds: 1.5 })).join()).toContain("hook");
     expect(formatProblems(cutWith({ closeSeconds: 11 })).join()).toContain("end card starts at 11");
   });
@@ -44,6 +46,20 @@ describe("the family's video format", () => {
     const cut = cutWith({});
     const animations = cut.animations.filter(({ selector }) => !selector.startsWith("#new"));
     expect(formatProblems({ ...cut, animations }).join()).toContain("stands still");
+  });
+  it("lets a line rest while it is read", () => {
+    const cut = cutWith({});
+    const animations = cut.animations.filter(({ selector }) => selector !== "#new-line");
+    expect(formatProblems({ ...cut, animations })).toEqual([]);
+    expect(readingSeconds(10)).toBe(5);
+  });
+  it("cuts a line in and out with nothing else moving", () => {
+    expect(shownPlainly("#line", 0, 4, 15).keyframes.map(({ opacity }) => opacity)).toEqual([
+      1, 1, 0,
+    ]);
+    expect(shownPlainly("#line", 4, 15, 15).keyframes.map(({ opacity }) => opacity)).toEqual([
+      0, 1,
+    ]);
   });
   it("brings the end card in cleanly, all of it within two seconds", () => {
     const endCard = endCardAnimations(10, true);

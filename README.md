@@ -38,8 +38,8 @@ node tools/make-store-images.ts    # store/images/: five screenshots and both pr
 node tools/make-promo-videos.ts    # store/promo-*.mp4: the trailer, the wide cut and the short
 ```
 
-The store images and videos are drawn from the built extension on the made-up shop
-`store/demo-order.html`, in the family's shared frames (`tools/store-frames.ts`,
+The store images and the trailer's note are drawn from the built extension on the made-up shop
+(`store/demo-order.html`, `store/demo-mug-order.html`), in the family's shared frames (`tools/store-frames.ts`,
 `tools/promo-stage.ts`, `tools/promo-music.ts`), with Inter pinned in `store/fonts/` (SIL Open Font
 License). The listing, permission justifications and privacy answers are in
 [`docs/store/listing.md`](docs/store/listing.md).

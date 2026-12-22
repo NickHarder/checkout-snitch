@@ -3,7 +3,8 @@
  * built extension in Chromium on the made-up shop `store/demo-order.html` (no real shop's name or
  * look), with the ad networks' addresses answered locally: the order page before the extension
  * says anything, the order page with its note, the popup with every network stopped, the popup
- * with stopping off, and the order unfolded on the past receipts page.
+ * with stopping off, and the order unfolded on the past receipts page. For the videos, the note
+ * alone, on the same shop's order page for one mug (`store/demo-mug-order.html`).
  */
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,14 +19,11 @@ const REPOSITORY_ROOT = join(import.meta.dirname, "..");
 const ORDER_ADDRESS = "https://fernhill.example/checkouts/cn/abc123/thank_you";
 
 /** How much larger than on the page the note's own picture is drawn. */
-export const NOTE_ZOOM = 2;
+export const NOTE_ZOOM = 3;
 
-/** Every picture the store images and videos use, each taken at twice its CSS pixels. */
+/** Every picture the store images use, each taken at twice its CSS pixels. */
 export interface Shots {
-  readonly orderPage: Buffer;
   readonly orderPageWithNote: Buffer;
-  /** The note alone, drawn at `NOTE_ZOOM` times its size, to be shown large and stay sharp. */
-  readonly note: Buffer;
   readonly popupStopped: Buffer;
   readonly popupSent: Buffer;
   readonly pastReceipt: Buffer;
@@ -57,6 +55,7 @@ async function openOrder(
   context: BrowserContext,
   worker: Worker,
   settledWord: string,
+  networkCount = 4,
 ): Promise<{ page: Page; tabId: number }> {
   const page = await context.newPage();
   await page.setViewportSize({ width: 1060, height: 640 });
@@ -69,7 +68,10 @@ async function openOrder(
       const receipt = stored[key] as { entries: { status: string }[] } | undefined;
       return receipt?.entries.map((entry) => entry.status) ?? [];
     }, tabId);
-    if (popupStatuses.length >= 4 && popupStatuses.every((status) => status === settledWord)) {
+    if (
+      popupStatuses.length >= networkCount &&
+      popupStatuses.every((status) => status === settledWord)
+    ) {
       break;
     }
     await page.waitForTimeout(200);
@@ -94,10 +96,20 @@ async function popupShot(
   return shot;
 }
 
-/** Take every picture from the built extension. */
-export async function takeShots(): Promise<Shots> {
+/** The built extension in Chromium, its worker and its id. */
+interface OpenedExtension {
+  readonly context: BrowserContext;
+  readonly worker: Worker;
+  readonly extensionId: string;
+}
+
+/** Open the built extension with a page of `store/` as the shop, run a task with it, and close it. */
+async function withExtension<Result>(
+  orderPageFile: string,
+  task: (opened: OpenedExtension) => Promise<Result>,
+): Promise<Result> {
   const extensionFolder = join(REPOSITORY_ROOT, "dist");
-  const orderHtml = readFileSync(join(REPOSITORY_ROOT, "store/demo-order.html"), "utf8");
+  const orderHtml = readFileSync(join(REPOSITORY_ROOT, "store", orderPageFile), "utf8");
   const context = await chromium.launchPersistentContext(
     mkdtempSync(join(tmpdir(), "checkout-snitch-shots-")),
     {
@@ -131,15 +143,35 @@ export async function takeShots(): Promise<Shots> {
       }
     }
 
-    // Stopping off first: the page as a shopper sees it, and the popup saying every network was told.
+    return await task({ context, worker, extensionId });
+  } finally {
+    await context.close();
+  }
+}
+
+/** Take the note alone, about one mug and one network, drawn at `NOTE_ZOOM` times its size. */
+export async function takeNoteShot(): Promise<Buffer> {
+  return withExtension("demo-mug-order.html", async ({ context, worker }) => {
+    const { page } = await openOrder(context, worker, "stopped", 1);
+    await page.locator("checkout-snitch-note").waitFor();
+    await page.evaluate((zoom) => {
+      document.documentElement.style.setProperty("zoom", String(zoom));
+    }, NOTE_ZOOM);
+    await page.bringToFront();
+    await page.waitForTimeout(600);
+    return page.locator("checkout-snitch-note").screenshot();
+  });
+}
+
+/** Take every picture of the store images from the built extension. */
+export async function takeShots(): Promise<Shots> {
+  return withExtension("demo-order.html", async ({ context, worker, extensionId }) => {
+    // Stopping off first: the popup saying every network was told.
     await worker.evaluate(() =>
       chrome.storage.local.set({ stopIsOn: false, showOrderNote: false }),
     );
     await new Promise((resolve) => setTimeout(resolve, 500));
     const sentOrder = await openOrder(context, worker, "sent");
-    // As a narrow window, so the order fills the videos' opening and reads on a phone.
-    await sentOrder.page.setViewportSize({ width: 600, height: 640 });
-    const orderPage = await sentOrder.page.screenshot();
     const popupSent = await popupShot(context, extensionId, sentOrder.tabId);
     await sentOrder.page.close();
 
@@ -156,11 +188,6 @@ export async function takeShots(): Promise<Shots> {
     await stoppedOrder.page.waitForTimeout(600);
     const orderPageWithNote = await stoppedOrder.page.screenshot();
     const popupStopped = await popupShot(context, extensionId, stoppedOrder.tabId);
-    await stoppedOrder.page.evaluate((zoom) => {
-      document.documentElement.style.setProperty("zoom", String(zoom));
-    }, NOTE_ZOOM);
-    await stoppedOrder.page.bringToFront();
-    const note = await stoppedOrder.page.locator("checkout-snitch-note").screenshot();
 
     const receiptsPage = await context.newPage();
     await receiptsPage.setViewportSize({ width: 640, height: 1000 });
@@ -168,8 +195,6 @@ export async function takeShots(): Promise<Shots> {
     await receiptsPage.locator(".receipt summary").first().click();
     await receiptsPage.waitForTimeout(200);
     const pastReceipt = await receiptsPage.locator(".receipt").first().screenshot();
-    return { orderPage, orderPageWithNote, note, popupStopped, popupSent, pastReceipt };
-  } finally {
-    await context.close();
-  }
+    return { orderPageWithNote, popupStopped, popupSent, pastReceipt };
+  });
 }

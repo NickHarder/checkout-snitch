@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Order confirmed · Fernhill Goods</title>
+    <!--
+      The made-up shop's order page for one mug, for the promo videos' note. On load it tells one
+      ad network, Meta, the way Meta's own tag does: the order and a hashed email (of
+      sam@example.com).
+    -->
+    <style>
+      body { margin: 40px; font: 16px/1.5 system-ui, sans-serif; color: #2b2b2b; background: #fbfaf7; }
+    </style>
+  </head>
+  <body>
+    <h1>Thanks, Sam. Your order is confirmed.</h1>
+    <p>Blue mug · $18.00</p>
+    <script>
+      navigator.sendBeacon(
+        "https://www.facebook.com/tr/",
+        new URLSearchParams({
+          id: "100200300",
+          ev: "Purchase",
+          "cd[value]": "18.00",
+          "cd[currency]": "USD",
+          "cd[contents]": JSON.stringify([{ id: "MUG-1", title: "Blue mug", quantity: 1 }]),
+          "cd[num_items]": "1",
+          "cd[order_id]": "10433",
+          "ud[em]": "cd25a6171969f2a3c6e35c7667e3908ef1bd2424241db04411a0eec454ca6c16",
+        }),
+      );
+    </script>
+  </body>
+</html>

@@ -85,6 +85,28 @@ export function sceneShown(
   };
 }
 
+/** Shows a scene or a line from one time to another by plain cuts, with nothing else moving. */
+export function shownPlainly(
+  selector: string,
+  startSeconds: number,
+  endSeconds: number,
+  totalSeconds: number,
+): StageAnimation {
+  return {
+    selector,
+    keyframes: [
+      ...(startSeconds > 0 ? [{ at: startSeconds - 0.001, opacity: 0 }] : []),
+      { at: startSeconds, opacity: 1 },
+      ...(endSeconds < totalSeconds
+        ? [
+            { at: endSeconds - 0.001, opacity: 1 },
+            { at: endSeconds, opacity: 0 },
+          ]
+        : []),
+    ],
+  };
+}
+
 /** Pops an element in at a time, from a transform to none. */
 export function poppedIn(
   selector: string,
@@ -530,15 +552,24 @@ export function entranceNearMisses(
  * "Promo videos"). The trailer is the listing's; the 15-second cuts, wide and upright, share one.
  */
 export const familyFormats = {
-  trailer: { totalSeconds: 30, latestSubtractSeconds: 8, endCardSeconds: 5 },
-  cut: { totalSeconds: 15, latestSubtractSeconds: 5, endCardSeconds: 5 },
+  trailer: { totalSeconds: 30, latestSubtractSeconds: 20, endCardSeconds: 5 },
+  cut: { totalSeconds: 15, latestSubtractSeconds: 7, endCardSeconds: 5 },
 } as const;
 
 /** The hook must move by this time; a still opening frame reads as a slide. */
 const HOOK_MOVES_BY_SECONDS = 1;
 
-/** The longest the picture may stand still before the end card, in seconds. */
-const LONGEST_STILL_SECONDS = 2.5;
+/** The longest the picture may stand still before the end card, in seconds: time to read and rest. */
+const LONGEST_STILL_SECONDS = 4.5;
+
+/**
+ * How long some words need on screen for a first-time viewer who is also watching the picture:
+ * a second to look, then a second for every two and a half words. Count the words in the picture
+ * too, and hold the scene at least this long.
+ */
+export function readingSeconds(wordCount: number): number {
+  return 1 + wordCount / 2.5;
+}
 
 /** The times, start and end in seconds, when something on the stage changes. */
 function movingSpans(animations: readonly StageAnimation[]): [number, number][] {
