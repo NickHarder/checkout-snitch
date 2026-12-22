@@ -15,6 +15,8 @@ export interface PopupView {
   readonly isSiteAllowed: boolean;
   /** False where the site's own switch would change nothing: off a website, or with stopping off. */
   readonly canAllowSite: boolean;
+  /** One line under the site's own switch: when to use it, or what to do once it is on. */
+  readonly allowNote: string;
   /** "On shop.example" or "On this page". */
   readonly tabHeading: string;
   readonly cards: readonly NetworkSummary[];
@@ -31,7 +33,7 @@ function emptyTextFor(site: string, wasOpenBefore: boolean): string {
   }
   return wasOpenBefore
     ? "Reload this page to see what it tells ad networks."
-    : "Nothing sent to ad networks from this tab.";
+    : "Nothing sent from this tab to the eight trackers Checkout Snitch knows.";
 }
 
 /**
@@ -57,6 +59,9 @@ export function popupView(
     site,
     isSiteAllowed: siteIsAllowed,
     canAllowSite: site !== "" && settings.stopIsOn,
+    allowNote: siteIsAllowed
+      ? "Reload the page if its checkout was stuck."
+      : "Checkout stuck? Switch this on, then reload.",
     tabHeading: site === "" ? "On this page" : `On ${site}`,
     cards: networkSummaries(entries),
     emptyText: emptyTextFor(site, wasOpenBefore),

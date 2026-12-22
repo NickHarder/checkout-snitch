@@ -85,6 +85,8 @@ export interface NetworkSummary {
   readonly lines: readonly string[];
   /** What got through, in the same words, when the network was partly stopped. */
   readonly sentLines?: readonly string[];
+  /** True when all of what got through came from other pages than a checkout or order page. */
+  readonly isSentWhileBrowsing?: boolean;
 }
 
 /** The page that sent an event: its site, and the id Chrome gave its document. */
@@ -318,6 +320,11 @@ export function linesOfEvents(events: readonly AdEvent[]): string[] {
   return lines.filter((line): line is string => line !== undefined);
 }
 
+/** True when an entry is no part of an order: neither its page nor its event is past the cart. */
+function isFromBrowsing(entry: ReceiptEntry): boolean {
+  return !entry.isCheckoutPage && (!isBuyingStep(entry.event.step) || entry.event.step === "cart");
+}
+
 /** Return what each network was told, the most revealing first, then in the networks' own order. */
 export function networkSummaries(entries: readonly ReceiptEntry[]): NetworkSummary[] {
   const summaries: Array<{ stepRank: number; summary: NetworkSummary }> = [];
@@ -344,7 +351,10 @@ export function networkSummaries(entries: readonly ReceiptEntry[]): NetworkSumma
           (isPartlyStopped ? stopped : networkEntries).map((entry) => entry.event),
         ),
         ...(isPartlyStopped
-          ? { sentLines: linesOfEvents(notStopped.map((entry) => entry.event)) }
+          ? {
+              sentLines: linesOfEvents(notStopped.map((entry) => entry.event)),
+              isSentWhileBrowsing: notStopped.every(isFromBrowsing),
+            }
           : {}),
       },
     });
@@ -420,8 +430,11 @@ export function orderEntries(receipt: TabReceipt): ReceiptEntry[] {
   );
 }
 
-/** Return the order-page note's sentence, about what the order page itself sent. */
-export function orderNoteText(receipt: TabReceipt): string {
+/**
+ * Return the order-page note's sentence, about what the order page itself sent. `isStoppingHere` is
+ * false with stopping off or the shop allowed: what was stopped then was another blocker's doing.
+ */
+export function orderNoteText(receipt: TabReceipt, isStoppingHere = true): string {
   const orderPages = new Set(purchaseEntries(receipt).map((entry) => entry.pageNumber));
   const summaries = networkSummaries(
     orderEntries(receipt).filter((entry) => orderPages.has(entry.pageNumber)),
@@ -430,12 +443,13 @@ export function orderNoteText(receipt: TabReceipt): string {
   const sent = summaries.filter(
     (summary) => !summary.isAllStopped && summary.statusLabel !== NEVER_ARRIVED_LABEL,
   );
+  const stopper = isStoppingHere ? "Stopped" : "Another blocker stopped";
   if (sent.length === 0) {
     return stopped.length === 0
-      ? "No ad network received this order from your browser."
-      : `Stopped your browser telling ${networkCountWords(stopped)} about this order.`;
+      ? "This page tried to tell ad networks about this order, but nothing arrived."
+      : `${stopper} your browser telling ${networkCountWords(stopped)} about this order.`;
   }
   return stopped.length === 0
     ? `Your browser sent this order to ${networkCountWords(sent)}.`
-    : `Stopped ${networkCountWords(stopped)}. ${sent.length} still saw this order.`;
+    : `${stopper} ${networkCountWords(stopped)}. ${sent.length} still saw this order.`;
 }

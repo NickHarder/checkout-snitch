@@ -211,6 +211,9 @@ describe("badge and note", () => {
     expect(orderNoteText(stopped)).toBe(
       "Stopped your browser telling 2 ad networks about this order.",
     );
+    expect(orderNoteText(stopped, false)).toBe(
+      "Another blocker stopped your browser telling 2 ad networks about this order.",
+    );
     const sent: TabReceipt = {
       site: "s",
       documentId: "page-1",
@@ -441,5 +444,41 @@ describe("what never arrived", () => {
     expect(summary).toMatchObject({ statusLabel: "Stopped", isAllStopped: true });
     expect(summary?.sentLines).toBeUndefined();
     expect(networkSummaries([lost])[0]?.statusLabel).toBe("Didn't arrive");
+  });
+});
+
+describe("a site that reports order after order", () => {
+  it("pushes out its own past receipts, not another shop's", () => {
+    const now = 1_000_000;
+    const saved = (id: string, site: string, timeMilliseconds: number) => ({
+      id,
+      site,
+      timeMilliseconds,
+      networks: [],
+    });
+    const kept = keptPastReceipts(
+      [
+        saved("mine", "shop.example", 1),
+        ...Array.from({ length: 60 }, (_, index) => saved(`${index}`, "loud.example", 100 + index)),
+      ],
+      now,
+    );
+    expect(kept).toHaveLength(50);
+    expect(kept.at(-1)?.id).toBe("mine");
+    expect(kept.at(-2)?.id).toBe("11");
+  });
+});
+
+describe("what got through before the checkout", () => {
+  it("is told apart from what a checkout page sent", () => {
+    const stopped = { ...entry(META_PURCHASE, "stopped"), isCheckoutPage: true };
+    const cart = entry(bareEvent("meta", "cart"), "sent");
+    expect(networkSummaries([stopped, cart])[0]?.isSentWhileBrowsing).toBe(true);
+    for (const atCheckout of [
+      { ...entry(bareEvent("meta", "visit"), "sent"), isCheckoutPage: true },
+      entry(bareEvent("meta", "purchase"), "sent"),
+    ]) {
+      expect(networkSummaries([stopped, cart, atCheckout])[0]?.isSentWhileBrowsing).toBe(false);
+    }
   });
 });

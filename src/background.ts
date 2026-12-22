@@ -326,11 +326,12 @@ async function showOrderNote(tabId: number): Promise<void> {
   if (!settings.showOrderNote || receipt === undefined || !hasPurchaseOnLastPage(receipt)) {
     return;
   }
+  const isStoppingHere = settings.stopIsOn && !isSiteAllowed(receipt.site, settings.allowedSites);
   try {
     await chrome.scripting.executeScript({
       target: { tabId, documentIds: [receipt.documentId] },
       func: drawOrderNote,
-      args: [orderNoteText(receipt), receipt.pastReceiptId ?? ""],
+      args: [orderNoteText(receipt, isStoppingHere), receipt.pastReceiptId ?? ""],
     });
   } catch {
     // The page closed, or is one Chrome keeps extensions out of; the popup still has the receipt.

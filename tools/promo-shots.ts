@@ -17,10 +17,15 @@ const REPOSITORY_ROOT = join(import.meta.dirname, "..");
 /** The made-up shop's order-confirmation address. */
 const ORDER_ADDRESS = "https://fernhill.example/checkouts/cn/abc123/thank_you";
 
+/** How much larger than on the page the note's own picture is drawn. */
+export const NOTE_ZOOM = 2;
+
 /** Every picture the store images and videos use, each taken at twice its CSS pixels. */
 export interface Shots {
   readonly orderPage: Buffer;
   readonly orderPageWithNote: Buffer;
+  /** The note alone, drawn at `NOTE_ZOOM` times its size, to be shown large and stay sharp. */
+  readonly note: Buffer;
   readonly popupStopped: Buffer;
   readonly popupSent: Buffer;
   readonly pastReceipt: Buffer;
@@ -28,11 +33,12 @@ export interface Shots {
 
 /**
  * Where the popup's four network cards are in its picture, two and two, in CSS pixels, so a frame
- * can show them side by side at a size that reads.
+ * can show them side by side at a size that reads. TikTok and Google Ads each leave out one line of
+ * the made-up order, so the two pairs are the same height.
  */
 export const POPUP_CARD_PAIRS = [
-  { x: 6, y: 158, width: 308, height: 251 },
-  { x: 6, y: 408, width: 308, height: 239 },
+  { x: 6, y: 158, width: 308, height: 235 },
+  { x: 6, y: 388, width: 308, height: 235 },
 ] as const;
 
 /** Return the tab id of the open order page. */
@@ -150,6 +156,11 @@ export async function takeShots(): Promise<Shots> {
     await stoppedOrder.page.waitForTimeout(600);
     const orderPageWithNote = await stoppedOrder.page.screenshot();
     const popupStopped = await popupShot(context, extensionId, stoppedOrder.tabId);
+    await stoppedOrder.page.evaluate((zoom) => {
+      document.documentElement.style.setProperty("zoom", String(zoom));
+    }, NOTE_ZOOM);
+    await stoppedOrder.page.bringToFront();
+    const note = await stoppedOrder.page.locator("checkout-snitch-note").screenshot();
 
     const receiptsPage = await context.newPage();
     await receiptsPage.setViewportSize({ width: 640, height: 1000 });
@@ -157,7 +168,7 @@ export async function takeShots(): Promise<Shots> {
     await receiptsPage.locator(".receipt summary").first().click();
     await receiptsPage.waitForTimeout(200);
     const pastReceipt = await receiptsPage.locator(".receipt").first().screenshot();
-    return { orderPage, orderPageWithNote, popupStopped, popupSent, pastReceipt };
+    return { orderPage, orderPageWithNote, note, popupStopped, popupSent, pastReceipt };
   } finally {
     await context.close();
   }
