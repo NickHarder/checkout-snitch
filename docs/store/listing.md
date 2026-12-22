@@ -14,8 +14,8 @@ summary, then the closing line. The owner approves the words and submits.
 | Small promo tile (440x280) | `store/images/promo-tile-440x280.png` |
 | Marquee promo tile (1400x560) | `store/images/marquee-tile-1400x560.png` |
 | Promo video | `store/promo-trailer.mp4` (30 seconds, 1920x1080, music), uploaded to YouTube by the owner. `store/promo-video.mp4` (15 seconds, 1280x720) for X and LinkedIn, `store/promo-short.mp4` (15 seconds, 1080x1920) for Shorts, Reels and TikTok |
-| Support URL | https://nickharder.github.io/plot-armor-site/support.html#checkout-snitch (the section is still to add on the family site) |
-| Privacy policy | https://nickharder.github.io/plot-armor-site/checkout-snitch/privacy.html, a copy of `src/privacy.html` (still to publish) |
+| Support URL | https://nickharder.github.io/plot-armor-site/support.html#checkout-snitch |
+| Privacy policy | https://nickharder.github.io/plot-armor-site/checkout-snitch/privacy.html, a copy of `src/privacy.html` |
 
 Every page shown is the made-up shop in `store/demo-order.html`: no real shop's name or look, and
 no network's logo; the networks are named in plain text, to say what it covers.
