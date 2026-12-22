@@ -218,6 +218,15 @@ describe("badge and note", () => {
       entries: [entry(META_PURCHASE, "sent")],
     };
     expect(orderNoteText(sent)).toBe("Your browser sent this order to 1 ad network.");
+    // Google Analytics measures visits; it is a tracker, not an ad network.
+    const measured = receiptWithEntry(
+      undefined,
+      { site: "shop.example", documentId: "a" },
+      entry({ ...META_PURCHASE, networkId: "google-analytics" }, "stopped"),
+    );
+    expect(orderNoteText(measured)).toBe(
+      "Stopped your browser telling 1 tracker about this order.",
+    );
   });
 });
 

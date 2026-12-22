@@ -131,6 +131,8 @@ export async function takeShots(): Promise<Shots> {
     );
     await new Promise((resolve) => setTimeout(resolve, 500));
     const sentOrder = await openOrder(context, worker, "sent");
+    // As a narrow window, so the order fills the videos' opening and reads on a phone.
+    await sentOrder.page.setViewportSize({ width: 600, height: 640 });
     const orderPage = await sentOrder.page.screenshot();
     const popupSent = await popupShot(context, extensionId, sentOrder.tabId);
     await sentOrder.page.close();

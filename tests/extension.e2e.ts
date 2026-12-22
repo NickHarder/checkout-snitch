@@ -351,6 +351,34 @@ describe("Checkout Snitch, end to end", () => {
     await page.close();
   });
 
+  it("stops a checkout whose link was clicked twice, and lets go when a load is given up", async () => {
+    await startAfresh();
+    const page = await context.newPage();
+    await page.goto("https://shop.example/plain");
+    await page.evaluate(() => {
+      location.href = "/checkouts/frame";
+      setTimeout(() => {
+        location.href = "/checkouts/frame?again";
+      }, 60);
+    });
+    await page.waitForURL("**/checkouts/frame?again");
+    const { popup } = await popupCards(await tabIdOf(page.url()), "Stopped", 1);
+    expect(deliveredCounts.size).toBe(0);
+    await popup.close();
+
+    await page.goto("https://shop.example/plain");
+    await page.evaluate(() => {
+      location.href = "/checkouts/frame";
+      setTimeout(() => window.stop(), 60);
+    });
+    await expect
+      .poll(() =>
+        worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length),
+      )
+      .toBe(0);
+    await page.close();
+  });
+
   it("lets an allowed shop send from a sandboxed frame too", async () => {
     await startAfresh();
     await worker.evaluate(() => chrome.storage.local.set({ allowedSites: ["shop.example"] }));

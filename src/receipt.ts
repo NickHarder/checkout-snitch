@@ -355,9 +355,11 @@ function isAboutBuying(entry: ReceiptEntry): boolean {
   );
 }
 
-/** Return "1 ad network" or "4 ad networks". */
-function networkCountWords(count: number): string {
-  return count === 1 ? "1 ad network" : `${count} ad networks`;
+/** Return "1 ad network" or "4 ad networks", or trackers when Google Analytics, no ad network, is one. */
+function networkCountWords(summaries: readonly NetworkSummary[]): string {
+  const hasAnalytics = summaries.some((summary) => summary.networkId === "google-analytics");
+  const noun = hasAnalytics ? "tracker" : "ad network";
+  return summaries.length === 1 ? `1 ${noun}` : `${summaries.length} ${noun}s`;
 }
 
 /** The badge's number and tooltip for a tab. */
@@ -383,7 +385,7 @@ export function badgeView(receipt: TabReceipt | undefined): BadgeView {
   ].filter((outcome) => outcome !== undefined);
   return {
     text: String(summaries.length),
-    title: `Checkout Snitch: ${networkCountWords(summaries.length)} tried to see your shopping on this tab. ${
+    title: `Checkout Snitch: ${networkCountWords(summaries)} tried to see your shopping on this tab. ${
       stoppedCount === summaries.length ? "All stopped" : outcomes.join(", ")
     }.`,
   };
@@ -417,16 +419,16 @@ export function orderNoteText(receipt: TabReceipt): string {
   const summaries = networkSummaries(
     orderEntries(receipt).filter((entry) => orderPages.has(entry.pageNumber)),
   );
-  const stoppedCount = summaries.filter((summary) => summary.isAllStopped).length;
-  const sentCount = summaries.filter(
+  const stopped = summaries.filter((summary) => summary.isAllStopped);
+  const sent = summaries.filter(
     (summary) => !summary.isAllStopped && summary.statusLabel !== NEVER_ARRIVED_LABEL,
-  ).length;
-  if (sentCount === 0) {
-    return stoppedCount === 0
+  );
+  if (sent.length === 0) {
+    return stopped.length === 0
       ? "No ad network received this order from your browser."
-      : `Stopped your browser telling ${networkCountWords(stoppedCount)} about this order.`;
+      : `Stopped your browser telling ${networkCountWords(stopped)} about this order.`;
   }
-  return stoppedCount === 0
-    ? `Your browser sent this order to ${networkCountWords(sentCount)}.`
-    : `Stopped ${networkCountWords(stoppedCount)}. ${sentCount} still saw this order.`;
+  return stopped.length === 0
+    ? `Your browser sent this order to ${networkCountWords(sent)}.`
+    : `Stopped ${networkCountWords(stopped)}. ${sent.length} still saw this order.`;
 }
