@@ -22,11 +22,11 @@ no network's logo; the networks are named in plain text, to say what it covers.
 
 ## Description
 
-Most shops tell Meta, TikTok and Google what you bought, for how much, and often a scrambled copy of
+Many shops tell Meta, TikTok and Google what you bought, for how much, and often a scrambled copy of
 your email. Checkout Snitch shows you that receipt and stops your browser sending it.
 
 - Shows, network by network, what a checkout tried to send: the total, the items, the order number and which personal details were attached.
-- Stops your browser's requests to eight ad networks on checkout, payment and order pages. On other pages it stops the purchase and checkout events it can tell by their address.
+- Stops your browser's requests to eight trackers on checkout, payment and order pages. On other pages it stops the purchase and checkout events it can tell by their address.
 - Counts on the toolbar icon how many networks the page tried to tell.
 - Keeps 30 days of past receipts in your browser. Forget one or all of them, with undo.
 - Lets any shop send again with one switch, if its checkout gets stuck.
@@ -43,8 +43,8 @@ Checkout Snitch is an extension by Nick Harder: the web, minus the catch.
 
 | Permission | Justification |
 |---|---|
-| Host access to all sites | Shops can be on any address, and Chrome only shows an extension the requests of pages it has access to. Checkout Snitch reads only requests to eight ad networks. |
-| `webRequest` | Reads requests to the eight ad networks, and their bodies, to show the reader what they carry. It only watches: it never changes or delays a request. |
+| Host access to all sites | Shops can be on any address, and Chrome only shows an extension the requests of pages it has access to. Checkout Snitch reads only requests to eight trackers. |
+| `webRequest` | Reads requests to the eight trackers, and their bodies, to show the reader what they carry. It only watches: it never changes or delays a request. |
 | `declarativeNetRequest` | Stops those requests with Chrome's own blocking rules: all of them from a tab on a checkout page, and named purchase and checkout events elsewhere. |
 | `webNavigation` | Sees a tab start loading a checkout page, directly or through a redirect, so the stop rule is in place before the page sends anything. Also tells which page of a tab a request came from, so two orders are never mixed up. |
 | `scripting` | Draws one small note on an order page after a purchase event was seen, and nowhere else. The switch "Show a note on order pages" turns it off. |

@@ -7,7 +7,7 @@
  * - `promo-trailer.mp4`: 30 seconds, 1920x1080, with music (`tools/promo-music.ts`, in A major),
  *   for the listing's YouTube video: an order page, and what four ad networks were told about it,
  *   slip by slip ("Four ad networks heard about it."); the subtract, which cuts the popup's Sent
- *   receipt in two and brings in the Stopped one; a past receipt; the eight networks; the end card.
+ *   receipt in two and brings in the Stopped one; a past receipt; the eight trackers; the end card.
  * - `promo-video.mp4`: 15 seconds, 1280x720, with music, for X and LinkedIn: the slips, the
  *   subtract, the end card.
  * - `promo-short.mp4`: the same 15 seconds upright, 1080x1920, for Shorts, Reels and TikTok.
@@ -206,7 +206,7 @@ const UPRIGHT_LAYOUT: Layout = {
   width: uprightStageSize.width,
   height: uprightStageSize.height,
   captionTop: 150,
-  page: { left: 40, top: 330, width: 640 },
+  page: { left: 40, top: 312, width: 640 },
   slips: { left: 60, top: 740, step: 96, width: 600 },
   cards: { top: 320, scale: 1.5, gap: 0 },
   subTop: 1140,
@@ -249,6 +249,9 @@ function popupCardsHtml(id: string, popup: Buffer, layout: Layout, upright: bool
   return `<div class="at${upright ? " window" : ""}" id="${id}" style="left:${box.left}px;top:${box.top}px;width:${box.width}px;display:flex;align-items:flex-start;gap:${gap}px;flex-direction:${upright ? "column" : "row"}">${pairs}</div>`;
 }
 
+/** The part of the order page the opening shows: the thanks, the two items and the total. */
+const ORDER_CROP = { x: 26, y: 152, width: 548, height: 344 } as const;
+
 /** The part of the past receipt the control scene shows: the order and what Meta was told. */
 const RECEIPT_CROP = { width: 592, height: 248 } as const;
 const RECEIPT_SCALE = 1.6;
@@ -257,8 +260,7 @@ const RECEIPT_SCALE = 1.6;
 function stageHtmlOf(layout: Layout, upright: boolean): string {
   const caption = (id: string, text: string, extraStyle = ""): string =>
     `<div class="at centered caption pop" id="${id}" style="top:${layout.captionTop}px;${extraStyle}">${text}</div>`;
-  const pageHeight =
-    (layout.page.width * cssSizeOf(shots.orderPage).height) / cssSizeOf(shots.orderPage).width;
+  const pageScale = layout.page.width / ORDER_CROP.width;
   const strokeBox = cardsBox(layout, upright);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
   ${familyFontFaceCss(REPOSITORY_ROOT)}
@@ -274,7 +276,7 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
   <div class="scene" id="leak">
     ${caption("leak-question", "You just bought a mug.")}
     ${caption("leak-count", "Four ad networks heard about it.")}
-    <img class="at window" alt="" src="${dataAddressOf(shots.orderPage, "image/png")}" style="left:${layout.page.left}px;top:${layout.page.top}px;width:${layout.page.width}px;height:${pageHeight}px">
+    <div class="at window" style="left:${layout.page.left}px;top:${layout.page.top}px;width:${layout.page.width}px;height:${ORDER_CROP.height * pageScale}px"><img alt="" src="${dataAddressOf(shots.orderPage, "image/png")}" style="position:absolute;left:${-ORDER_CROP.x * pageScale}px;top:${-ORDER_CROP.y * pageScale}px;width:${cssSizeOf(shots.orderPage).width * pageScale}px"></div>
     ${SLIPS.map((slip, slipIndex) => slipHtml(`slip-${slipIndex}`, slip, layout.slips.left, layout.slips.top + slipIndex * layout.slips.step, layout.slips.width)).join("")}
     <div class="at centered sub pop" id="leak-sub" style="top:${layout.subTop}px">The total, the items, the order number, your email.</div>
   </div>
@@ -297,7 +299,7 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
   </div>
 
   <div class="scene" id="networks">
-    ${caption("networks-caption", "Eight ad networks, stopped.")}
+    ${caption("networks-caption", "Eight trackers, stopped.")}
     <div class="at centered" style="top:200px;padding:0 100px">
       ${Object.values(NETWORK_NAMES)
         .map(
