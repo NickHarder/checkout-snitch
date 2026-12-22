@@ -102,7 +102,7 @@ async function draw(): Promise<void> {
   cardList.replaceChildren(...view.cards.map(cardElement));
   emptyLine.textContent = view.emptyText;
   emptyLine.hidden = view.cards.length > 0;
-  allowRow.hidden = view.site === "";
+  allowRow.hidden = !view.canAllowSite;
   allowLabel.textContent = `Allow ${view.site} to send`;
   showSwitch(allowSwitch, view.isSiteAllowed);
   showSwitch(noteSwitch, view.showOrderNote);

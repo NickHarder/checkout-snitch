@@ -283,9 +283,15 @@ describe("Checkout Snitch, end to end", () => {
     const shop = createServer((request, response) => {
       if (request.url === "/cart") {
         response.writeHead(302, { location: "/checkouts/frame" }).end();
+      } else if (request.url === "/pixel.js") {
+        // A network's event waits for its script, one round trip after the page arrives.
+        setTimeout(() => response.end("document.forms[0].submit()"), 150);
       } else {
         response.setHeader("content-type", "text/html");
-        response.end(`<!doctype html>${SMALL_PAGES[request.url ?? ""] ?? ""}`);
+        const page = SMALL_PAGES[request.url ?? ""] ?? "";
+        response.end(
+          `<!doctype html>${page.replace(/<script>.*<\/script>/, '<script src="/pixel.js"></script>')}`,
+        );
       }
     });
     await new Promise<void>((resolve) => shop.listen(0, "127.0.0.1", resolve));
@@ -397,6 +403,13 @@ describe("Checkout Snitch, end to end", () => {
     await receipts.getByRole("button", { name: "Undo" }).click();
     await expect.poll(() => receipts.locator(".receipt").count()).toBe(1);
     await receipts.locator("summary").click();
+    // One column: the shop's line, then each network's card under it at the full width.
+    const [summaryBox, cardBox] = await Promise.all([
+      receipts.locator("summary").boundingBox(),
+      receipts.locator(".receipt li").first().boundingBox(),
+    ]);
+    expect(cardBox?.y).toBeGreaterThan((summaryBox?.y ?? 0) + (summaryBox?.height ?? 0) - 1);
+    expect(cardBox?.width).toBeGreaterThan((summaryBox?.width ?? 0) * 0.8);
     expect(await axeViolations(receipts)).toEqual([]);
     await receipts.close();
   });

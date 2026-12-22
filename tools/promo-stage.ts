@@ -143,6 +143,31 @@ export function shownBetween(
   };
 }
 
+/**
+ * Moves the camera in on the part of a picture that matters, so product text can be read on a
+ * phone with the sound off. Name a wrapper of the picture, not an element that another animation
+ * moves, since each animation sets the whole transform.
+ *
+ * @param focus - The point that stays put, in percent of the element's width and height.
+ * @param scale - How far to go in; 1.4 or more makes a popup's 13px text readable.
+ */
+export function cameraMovedIn(
+  selector: string,
+  startSeconds: number,
+  endSeconds: number,
+  focus: { readonly x: number; readonly y: number },
+  scale: number,
+): StageAnimation {
+  const transformOrigin = `${focus.x}% ${focus.y}%`;
+  return {
+    selector,
+    keyframes: [
+      { at: startSeconds, transform: "scale(1)", transformOrigin, easing: easings.glide },
+      { at: endSeconds, transform: `scale(${scale})`, transformOrigin },
+    ],
+  };
+}
+
 /** The pointer, drawn as a vector so it is sharp at any scale. */
 export const pointerSvg = `<svg viewBox="0 0 20 28" width="30" height="42" xmlns="http://www.w3.org/2000/svg">
   <path d="M2 2v21l5.5-5.2 3.6 8.2 3.6-1.6-3.6-8.1H18Z" fill="#fff" stroke="#111" stroke-width="1.6" stroke-linejoin="round"/>
@@ -199,6 +224,11 @@ export interface FamilyBrand {
   readonly tagline: string;
   /** One more short line for the end card (where it works), or null. */
   readonly detail: string | null;
+  /**
+   * The closing line, only when the family's own ("Nothing leaves your browser.") is not exact:
+   * an extension that makes any request of its own passes `familyClosingLineWithRequests`.
+   */
+  readonly closingLine?: string;
 }
 
 const FAMILY_LINE = familyLine;
@@ -375,20 +405,23 @@ export function endCardHtml(brand: FamilyBrand, upright = false): string {
   const detailHtml =
     brand.detail === null
       ? ""
-      : `<div class="end-pop" id="end-detail" style="margin-top:${size(14)};font-size:${size(22)};font-weight:500;color:${MUTED}">${brand.detail}</div>`;
+      : `<div class="end-pop" id="end-detail" style="margin-top:${size(14)};font-size:${size(25)};font-weight:500;color:${MUTED}">${brand.detail}</div>`;
   return `<div class="scene" id="close" style="background:${CREAM};display:flex;flex-direction:column;
     align-items:center;justify-content:center;text-align:center;padding:0 48px">
     <img class="end-pop" id="end-icon" alt="" src="${brand.iconAddress}" style="width:${size(140)};height:${size(140)}">
     <div class="end-pop" id="end-name" style="font-size:${size(84)};font-weight:800;letter-spacing:-0.03em;line-height:1.05;color:${INK}">${brand.name}</div>
-    <div class="end-pop" id="end-tagline" style="margin-top:${size(18)};font-size:${size(upright ? 44 : 40)};font-weight:700;letter-spacing:-0.01em;line-height:1.15;color:${INK}">${brand.tagline}</div>
-    <div class="end-pop" id="end-line" style="margin-top:${size(14)};font-size:${size(28)};font-weight:700;color:${brand.deepAccent}">${CLOSING_LINE}</div>
+    <div class="end-pop" id="end-tagline" style="margin-top:${size(18)};font-size:${size(upright ? 44 : 40)};font-weight:700;letter-spacing:-0.01em;line-height:1.15;text-wrap:balance;color:${INK}">${brand.tagline}</div>
+    <div class="end-pop" id="end-line" style="margin-top:${size(14)};font-size:${size(28)};font-weight:700;color:${brand.deepAccent}">${brand.closingLine ?? CLOSING_LINE}</div>
     ${detailHtml}
     <div class="end-pop" id="end-cta" style="margin-top:${size(30)}"><span style="display:inline-block;background:${brand.deepAccent};color:#fff;border-radius:999px;padding:${size(14)} ${size(34)};font-size:${size(28)};font-weight:700">${CALL_TO_ACTION}</span></div>
-    <div class="end-pop" id="end-family" style="margin-top:${size(26)};font-size:${size(19)};font-weight:600;color:${MUTED}">${familyEndorser} \u00b7 ${FAMILY_LINE}</div>
+    <div class="end-pop" id="end-family" style="margin-top:${size(26)};font-size:${size(22)};font-weight:600;color:${MUTED}">${familyEndorser} \u00b7 ${FAMILY_LINE}</div>
   </div>`;
 }
 
-/** The end card's elements arriving, one after another, from a time. */
+/**
+ * The end card's elements arriving, one after another, from a time: all there within two seconds,
+ * so the whole card can be read for the last three.
+ */
 export function endCardAnimations(startSeconds: number, hasDetail: boolean): StageAnimation[] {
   const order = ["#end-icon", "#end-name", "#end-tagline", "#end-line"];
   if (hasDetail) order.push("#end-detail");
@@ -396,11 +429,14 @@ export function endCardAnimations(startSeconds: number, hasDetail: boolean): Sta
   return order.map((selector, index) =>
     index === 1
       ? slammedIn(selector, startSeconds + 0.2)
-      : poppedIn(selector, startSeconds + (index === 0 ? 0 : 0.25 + index * 0.35)),
+      : poppedIn(selector, startSeconds + (index === 0 ? 0 : 0.2 + (index - 1) * 0.25)),
   );
 }
 
-/** The CSS every family stage shares: scenes, captions and the end card's hidden start. */
+/**
+ * The CSS every family stage shares: scenes, the type of captions and the line under them, picture
+ * frames, name pills and the end card's hidden start. Do not set these sizes again in a video script.
+ */
 export function familyStageCss(width: number, height: number): string {
   return `* { box-sizing: border-box; }
   body { margin: 0; width: ${width}px; height: ${height}px; overflow: hidden; background: ${CREAM};
@@ -408,7 +444,11 @@ export function familyStageCss(width: number, height: number): string {
   .scene { position: absolute; inset: 0; opacity: 0; overflow: hidden; background: ${CREAM}; }
   .at { position: absolute; }
   .centered { left: 0; right: 0; text-align: center; }
-  .pop, .end-pop { opacity: 0; }`;
+  .pop, .end-pop { opacity: 0; }
+  .caption { font-size: ${width > height ? 60 : 56}px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.08; padding: 0 40px; text-wrap: balance; }
+  .sub { font-size: 30px; font-weight: 500; color: ${MUTED}; line-height: 1.35; padding: 0 40px; text-wrap: balance; }
+  .window { border-radius: 14px; overflow: hidden; box-shadow: 0 24px 60px rgba(40, 36, 28, .22); }
+  .place { display: inline-block; margin: 10px 12px; padding: 16px 28px; border-radius: 999px; background: #fff; font-size: 34px; font-weight: 700; box-shadow: 0 10px 30px rgba(40, 36, 28, .14); }`;
 }
 
 /**
@@ -483,6 +523,107 @@ export function entranceNearMisses(
     }
   });
   return nearMisses;
+}
+
+/**
+ * The family's two video lengths and the beats each must keep, in seconds (the brand guide's
+ * "Promo videos"). The trailer is the listing's; the 15-second cuts, wide and upright, share one.
+ */
+export const familyFormats = {
+  trailer: { totalSeconds: 30, latestSubtractSeconds: 8, endCardSeconds: 5 },
+  cut: { totalSeconds: 15, latestSubtractSeconds: 5, endCardSeconds: 5 },
+} as const;
+
+/** The hook must move by this time; a still opening frame reads as a slide. */
+const HOOK_MOVES_BY_SECONDS = 1;
+
+/** The longest the picture may stand still before the end card, in seconds. */
+const LONGEST_STILL_SECONDS = 2.5;
+
+/** The times, start and end in seconds, when something on the stage changes. */
+function movingSpans(animations: readonly StageAnimation[]): [number, number][] {
+  const spans: [number, number][] = [];
+  for (const { selector, keyframes } of animations) {
+    if (selector === "#corner-icon") continue;
+    const sortedKeyframes = [...keyframes].sort((first, second) => first.at - second.at);
+    sortedKeyframes.forEach((keyframe, index) => {
+      const next = sortedKeyframes[index + 1];
+      if (next === undefined) return;
+      const changes = Object.keys(next).some(
+        (property) =>
+          property !== "at" && property !== "easing" && next[property] !== keyframe[property],
+      );
+      if (changes) spans.push([keyframe.at, next.at]);
+    });
+  }
+  return spans.sort((first, second) => first[0] - second[0]);
+}
+
+/**
+ * What a filming breaks of the family's format: its length, when the hook starts to move, when the
+ * subtract blade comes, how long the picture stands still, and when the end card starts.
+ */
+export function formatProblems(
+  filming: Pick<Filming, "animations" | "totalSeconds" | "framesPerSecond">,
+): string[] {
+  const { animations, totalSeconds } = filming;
+  const format = Object.values(familyFormats).find(
+    (candidate) => candidate.totalSeconds === totalSeconds,
+  );
+  if (format === undefined) return [`it is ${totalSeconds} s long, not 30 or 15`];
+  const problems: string[] = [];
+  const oneFrame = 1 / filming.framesPerSecond;
+  const endCardStart = totalSeconds - format.endCardSeconds;
+  const endCardShown = animations
+    .find(({ selector }) => selector === "#close")
+    ?.keyframes.find(({ opacity }) => Number(opacity) > 0)?.at;
+  if (endCardShown === undefined || Math.abs(endCardShown - endCardStart) > oneFrame) {
+    problems.push(`the end card starts at ${endCardShown ?? "no time"}, not ${endCardStart} s`);
+  }
+  const bladeStarts = animations
+    .filter(({ selector }) => selector.endsWith("-bar"))
+    .flatMap(({ keyframes }) => keyframes.map(({ at }) => at));
+  const firstBlade = Math.min(...bladeStarts);
+  if (firstBlade > format.latestSubtractSeconds) {
+    problems.push(
+      `the subtract blade comes at ${bladeStarts.length === 0 ? "no time" : `${firstBlade} s`}, after ${format.latestSubtractSeconds} s`,
+    );
+  }
+  // The opening scene's own settle is on every video, so it does not count as the hook moving.
+  const hookSpans = movingSpans(
+    animations.filter(
+      ({ keyframes }) =>
+        !(
+          keyframes[0]?.at === 0 &&
+          "transform" in keyframes[0] &&
+          keyframes[0].transform === "scale(1.04)"
+        ),
+    ),
+  );
+  if (!hookSpans.some(([start]) => start <= HOOK_MOVES_BY_SECONDS)) {
+    problems.push(`nothing in the hook moves in the first ${HOOK_MOVES_BY_SECONDS} s`);
+  }
+  let stillSince = 0;
+  for (const [start, end] of [...movingSpans(animations), [endCardStart, endCardStart] as const]) {
+    if (start > endCardStart) break;
+    if (start - stillSince > LONGEST_STILL_SECONDS + oneFrame) {
+      problems.push(
+        `the picture stands still from ${stillSince.toFixed(1)} to ${start.toFixed(1)} s`,
+      );
+    }
+    stillSince = Math.max(stillSince, end);
+  }
+  return problems;
+}
+
+/** Fails a filming that breaks the family's format. */
+function requireFamilyFormat(filming: Filming): void {
+  const problems = formatProblems(filming);
+  if (problems.length > 0) {
+    throw new Error(
+      `promo-stage: ${path.basename(filming.outputPath)} breaks the family format:\n  ${problems.join("\n  ")}`,
+    );
+  }
 }
 
 /** Fails a filming whose entrances miss each other by a few frames. */
@@ -567,6 +708,7 @@ async function setUpStage(page: Page, filming: Filming): Promise<void> {
 
 /** Films the stage frame by frame and encodes the video, with its music if it has one. */
 export async function film(filming: Filming): Promise<void> {
+  requireFamilyFormat(filming);
   requireCleanEntrances(filming);
   const workDirectory = mkdtempSync(path.join(tmpdir(), "promo-stage-"));
   const musicPath = path.join(workDirectory, "music.wav");
@@ -642,6 +784,7 @@ export async function stills(
   filming: Filming,
   momentsSeconds: readonly number[],
 ): Promise<Buffer[]> {
+  requireFamilyFormat(filming);
   requireCleanEntrances(filming);
   const browser = await chromium.launch({ channel: "chromium" });
   try {

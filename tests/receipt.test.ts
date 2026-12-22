@@ -285,6 +285,10 @@ describe("the popup's view", () => {
       receipt,
     );
     expect(allowed.isSiteAllowed).toBe(true);
+    expect(allowed.canAllowSite).toBe(true);
+    expect(popupView(settingsFrom({ stopIsOn: false }), "shop.example", receipt).canAllowSite).toBe(
+      false,
+    );
     expect(allowed.switchNote).toBe(
       "checkout.shop.example is allowed to send. Other shops are stopped.",
     );

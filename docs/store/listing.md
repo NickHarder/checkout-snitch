@@ -10,7 +10,7 @@ summary, then the closing line. The owner approves the words and submits.
 | Category | Privacy & Security |
 | Language | English |
 | Icon | `src/icons/icon-128.png`, drawn from `src/icons/icon.svg` |
-| Screenshots (1280x800) | `store/images/screenshot-1-effect.png` (the order page with the popup), `screenshot-2-before-after.png` (stopping off and on), `screenshot-3-popup.png` (the four network cards), `screenshot-4-control.png` (one past receipt, unfolded), `screenshot-5-privacy.png` (four facts) |
+| Screenshots (1280x800) | `store/images/screenshot-1-effect.png` (the order page with the note), `screenshot-2-before-after.png` (stopping off and on), `screenshot-3-popup.png` (the four network cards), `screenshot-4-control.png` (one past receipt, unfolded), `screenshot-5-privacy.png` (four facts) |
 | Small promo tile (440x280) | `store/images/promo-tile-440x280.png` |
 | Marquee promo tile (1400x560) | `store/images/marquee-tile-1400x560.png` |
 | Promo video | `store/promo-trailer.mp4` (30 seconds, 1920x1080, music), uploaded to YouTube by the owner. `store/promo-video.mp4` (15 seconds, 1280x720) for X and LinkedIn, `store/promo-short.mp4` (15 seconds, 1080x1920) for Shorts, Reels and TikTok |
