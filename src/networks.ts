@@ -26,6 +26,11 @@ export interface AdNetwork {
    * also serve other things (Facebook, Google), stopped on a checkout tab.
    */
   readonly collectionPathPatterns: readonly string[];
+  /**
+   * Chrome `urlFilter`s for more such addresses, each its own rule on a checkout tab: the one
+   * regular expression the patterns share is close to the size Chrome allows.
+   */
+  readonly collectionFilters?: readonly string[];
   /** Chrome `urlFilter`s that stop its shopping events on any page, where the event is in the address. */
   readonly everywhereFilters: readonly string[];
   readonly read: (request: SeenRequest) => AdEvent[];
@@ -67,9 +72,16 @@ export const AD_NETWORKS: readonly AdNetwork[] = [
       "*://www.google.com/pagead/*",
       "*://www.google.com/ccm/*",
       "*://www.google.com/measurement/*",
+      "*://www.google.com/rmkt/*",
       "*://googleads.g.doubleclick.net/pagead/viewthroughconversion/*",
+      "*://*.doubleclick.net/ccm/*",
+      "*://*.doubleclick.net/ddm/activity/*",
+      "*://*.doubleclick.net/activity*",
+      "*://*.googlesyndication.com/ccm/*",
+      "*://*.googlesyndication.com/ddm/activity/*",
     ],
-    collectionHosts: ["googleadservices.com", "doubleclick.net"],
+    collectionHosts: ["googleadservices.com", "doubleclick.net", "ade.googlesyndication.com"],
+    collectionFilters: ["||googlesyndication.com/ccm/"],
     collectionPathPatterns: [
       "google\\.[a-z]+(\\.[a-z]+)?/(pagead|ccm|rmkt|measurement|ads|g/s|g/collect)",
     ],
@@ -81,6 +93,7 @@ export const AD_NETWORKS: readonly AdNetwork[] = [
       "||google.com/measurement/1p-conversion",
       "||google.com/ccm/*^en=purchase^",
       "||doubleclick.net/ccm/*^en=purchase^",
+      "||googlesyndication.com/ccm/*^en=purchase^",
     ],
     read: readGoogleAds,
   },
@@ -90,6 +103,7 @@ export const AD_NETWORKS: readonly AdNetwork[] = [
       "*://*.google-analytics.com/g/*",
       "*://analytics.google.com/g/*",
       "*://www.google.com/g/*",
+      "*://stats.g.doubleclick.net/g/*",
     ],
     collectionHosts: ["google-analytics.com", "analytics.google.com"],
     collectionPathPatterns: [],
@@ -97,6 +111,7 @@ export const AD_NETWORKS: readonly AdNetwork[] = [
       "||google-analytics.com/g/*^en=purchase^",
       "||analytics.google.com/g/*^en=purchase^",
       "||www.google.com/g/*^en=purchase^",
+      "||stats.g.doubleclick.net/g/*^en=purchase^",
     ],
     read: readGoogleAnalytics,
   },

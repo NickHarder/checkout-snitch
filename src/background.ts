@@ -6,6 +6,12 @@
  */
 
 import type { AdEvent, NetworkId } from "./ad-event.ts";
+import {
+  type CheckoutTrail,
+  isAfterCheckout,
+  trailAfterMoveByHand,
+  trailAfterPage,
+} from "./after-checkout.ts";
 import { isCheckoutAddress, siteOf } from "./checkout-address.ts";
 import { ALL_MATCH_PATTERNS, networkOfScript, readAdRequest } from "./networks.ts";
 import { drawOrderNote } from "./order-note.ts";
@@ -193,8 +199,47 @@ function setTabRule(
   return change;
 }
 
+/** Where the tabs' checkout trails are kept, so they outlast the worker's sleep. */
+const CHECKOUT_TRAILS_KEY = "checkout-trails";
+
+/** Each tab's checkout trail by tab id, read from session storage once and kept in memory. */
+let trailsReading: Promise<Map<number, CheckoutTrail>> | undefined;
+
+/** Read the checkout trails, from memory once they have been read. */
+function readTrails(): Promise<Map<number, CheckoutTrail>> {
+  trailsReading ??= chrome.storage.session
+    .get(CHECKOUT_TRAILS_KEY)
+    .then(
+      (stored) =>
+        new Map((stored[CHECKOUT_TRAILS_KEY] ?? []) as Array<readonly [number, CheckoutTrail]>),
+    );
+  return trailsReading;
+}
+
+/** Keep a tab's checkout trail, or forget it. */
+async function setTrail(tabId: number, trail: CheckoutTrail | undefined): Promise<void> {
+  const trails = await readTrails();
+  if (trails.get(tabId) === trail) {
+    return;
+  }
+  if (trail === undefined) {
+    trails.delete(tabId);
+  } else {
+    trails.set(tabId, trail);
+  }
+  await chrome.storage.session.set({ [CHECKOUT_TRAILS_KEY]: [...trails] });
+}
+
+/** True when a page is a checkout or order page: by its address, or by the way the tab came to it. */
+async function isCheckoutPageOf(tabId: number, address: string): Promise<boolean> {
+  return (
+    isCheckoutAddress(address) ||
+    isAfterCheckout((await readTrails()).get(tabId), address, Date.now())
+  );
+}
+
 /** Return what the settings ask of a tab at an address. */
-async function tabRuleFor(address: string): Promise<TabRule> {
+async function tabRuleFor(tabId: number, address: string): Promise<TabRule> {
   const settings = await readSettings();
   if (!settings.stopIsOn) {
     return "none";
@@ -202,20 +247,38 @@ async function tabRuleFor(address: string): Promise<TabRule> {
   if (isSiteAllowed(siteOf(address), settings.allowedSites)) {
     return "allow";
   }
-  return isCheckoutAddress(address) ? "stop" : "none";
+  return (await isCheckoutPageOf(tabId, address)) ? "stop" : "none";
 }
 
 /** Ready a tab for the page it is going to, before that page can send anything. */
 async function prepareTab(tabId: number, address: string): Promise<void> {
-  const wantedRule = await tabRuleFor(address);
+  const wantedRule = await tabRuleFor(tabId, address);
   if (wantedRule !== "none") {
     await setTabRule(tabId, wantedRule, ["allow"]);
   }
 }
 
 /** Bring a tab's rules in line with the page now in it. Taking stop rules off waits for the page. */
-async function followPage(tabId: number, address: string): Promise<void> {
-  await setTabRule(tabId, await tabRuleFor(address), ["none"]);
+async function followPage(tabId: number, address: string, isMovedByHand: boolean): Promise<void> {
+  const earlierTrail = (await readTrails()).get(tabId);
+  const trail = trailAfterPage(
+    isMovedByHand ? trailAfterMoveByHand(earlierTrail, address) : earlierTrail,
+    address,
+    Date.now(),
+  );
+  await setTrail(tabId, trail);
+  await setTabRule(tabId, await tabRuleFor(tabId, address), ["none"]);
+}
+
+/**
+ * Ready a tab for the page a redirect sends it to. A checkout address that only redirects, a shop's
+ * `/checkout` that leads to a checkout service, still marks that shop as one being bought from.
+ */
+async function followRedirect(tabId: number, address: string, nextAddress: string): Promise<void> {
+  if (isCheckoutAddress(address)) {
+    await setTrail(tabId, trailAfterPage((await readTrails()).get(tabId), address, Date.now()));
+  }
+  await prepareTab(tabId, nextAddress);
 }
 
 /** Log a stop rule that could not be set; the everywhere rules still hold. */
@@ -237,7 +300,7 @@ async function syncAllRules(): Promise<void> {
     const address = tabId === undefined ? undefined : (await readTab(tabId))?.url;
     if (tabId !== undefined && address !== undefined) {
       const isMoving = settings.stopIsOn && leavingTabs.has(tabId);
-      await setTabRule(tabId, await tabRuleFor(address), isMoving ? ["none"] : []);
+      await setTabRule(tabId, await tabRuleFor(tabId, address), isMoving ? ["none"] : []);
     }
   }
 }
@@ -331,7 +394,7 @@ async function sendingPage(
       : {
           site,
           documentId: openPage.documentId,
-          isCheckoutPage: isCheckoutAddress(openPage.url),
+          isCheckoutPage: await isCheckoutPageOf(seen.tabId, openPage.url),
         };
   }
   // A last request from the page just left goes on that page's receipt, if it still has one.
@@ -463,6 +526,14 @@ chrome.webRequest.onErrorOccurred.addListener(
 /** Tabs loading a checkout page ahead of a click, which already sends while the page before shows. */
 const tabsPreparingCheckout = new Set<number>();
 
+/** Chrome's names for the ways a shopper, not a page, sends a tab somewhere. */
+const HAND_MADE_TRANSITIONS: ReadonlySet<string> = new Set([
+  "auto_bookmark",
+  "generated",
+  "keyword",
+  "typed",
+]);
+
 /** How long after the back or forward button a tab's stop rules are looked at, in milliseconds. */
 const BACK_BUTTON_DELAY_MILLISECONDS = 1000;
 
@@ -474,7 +545,7 @@ async function settleTabRule(tabId: number, documentId: string): Promise<void> {
   const isOrderPage = receipt?.documentId === documentId && hasPurchaseOnLastPage(receipt);
   const isStopNeeded = isOrderPage || leavingTabs.has(tabId) || tabsPreparingCheckout.has(tabId);
   if (address !== undefined) {
-    await setTabRule(tabId, await tabRuleFor(address), isStopNeeded ? ["none"] : []);
+    await setTabRule(tabId, await tabRuleFor(tabId, address), isStopNeeded ? ["none"] : []);
   }
 }
 
@@ -492,6 +563,17 @@ chrome.webNavigation.onBeforeNavigate.addListener((details) => {
     prepareTab(tabId, url).catch(logRuleError);
   }
 });
+
+// A cart or a payment provider that sends the tab on to a checkout or order page: the redirect names
+// that page a round trip before it arrives, where waiting for the page itself could be too late.
+chrome.webRequest.onBeforeRedirect.addListener(
+  ({ tabId, url, redirectUrl }) => {
+    if (tabId >= 0) {
+      followRedirect(tabId, url, redirectUrl).catch(logRuleError);
+    }
+  },
+  { urls: ["<all_urls>"], types: ["main_frame"] },
+);
 
 chrome.webNavigation.onErrorOccurred.addListener((details) => {
   if (details.frameId === 0) {
@@ -514,7 +596,7 @@ chrome.webNavigation.onErrorOccurred.addListener((details) => {
 
 chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
   if (details.frameId === 0) {
-    followPage(details.tabId, details.url).catch(logRuleError);
+    followPage(details.tabId, details.url, false).catch(logRuleError);
   }
 });
 
@@ -526,7 +608,10 @@ chrome.webNavigation.onCommitted.addListener((details) => {
   leavingTabs.delete(tabId);
   tabsPreparingCheckout.delete(tabId);
   // The address asked for may have led elsewhere: a cart that redirects to its checkout.
-  followPage(tabId, url).catch(logRuleError);
+  const isMovedByHand =
+    details.transitionQualifiers.includes("forward_back") ||
+    HAND_MADE_TRANSITIONS.has(details.transitionType);
+  followPage(tabId, url, isMovedByHand).catch(logRuleError);
   if (details.transitionQualifiers.includes("forward_back")) {
     // A page brought back whole does not load again, so nothing else would take the rules off.
     setTimeout(() => {
@@ -561,6 +646,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   inOrder(async () => {
     await chrome.storage.session.remove([receiptKey(tabId), openedBeforeKey(tabId)]);
     await setTabRule(tabId, "none");
+    await setTrail(tabId, undefined);
   });
 });
 

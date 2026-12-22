@@ -51,7 +51,8 @@ License). The listing, permission justifications and privacy answers are in
 | `src/readers/` | One reader per network: its request format to one `AdEvent` shape (`src/ad-event.ts`). |
 | `src/networks.ts` | Every network: name, match patterns, the filters that stop it, its reader. |
 | `src/checkout-address.ts` | Tells a checkout, payment or confirmation page by its address. |
-| `src/stop-rules.ts` | Chrome's blocking rules: everywhere rules and the two rules per checkout tab. |
+| `src/after-checkout.ts` | Tells an order page whose address does not say so, by the way the tab came to it. |
+| `src/stop-rules.ts` | Chrome's blocking rules: everywhere rules and a few rules per checkout tab. |
 | `src/receipt.ts` | A tab's receipt, its plain-word lines, the badge and the note's sentence. |
 | `src/summary-lines.ts` | Draws those lines, for the popup and the past receipts alike. |
 | `src/network-names.ts` | The networks' names and order, apart from the readers so pages stay small. |

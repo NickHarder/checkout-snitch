@@ -1,12 +1,14 @@
 /**
  * Pinterest's tag: `ct.pinterest.com/v3/` or `/user/`, with the event in `event`, its details as
- * JSON in `ed` and the person as JSON in `pd` (enhanced match, hashed email).
+ * JSON in `ed` and the person as JSON in `pd` (enhanced match, hashed email). The fields come in the
+ * address, in a form, or as one JSON object whose `ed` and `pd` are objects.
  */
 import type { AdEvent, OrderItem, PersonalField, SeenRequest, ShoppingStep } from "../ad-event.ts";
 import {
   arrayFrom,
   currencyFrom,
   distinctItems,
+  nameFrom,
   numberFrom,
   objectFrom,
   personalFieldsFrom,
@@ -19,6 +21,7 @@ import {
 /** Pinterest's events, by step; "checkout" is Pinterest's name for a completed purchase. */
 const STEP_BY_EVENT: Readonly<Record<string, ShoppingStep>> = {
   checkout: "purchase",
+  initiatecheckout: "checkout",
   addtocart: "cart",
   pagevisit: "product",
   init: "visit",
@@ -45,25 +48,29 @@ export function readPinterest(request: SeenRequest): AdEvent[] {
     return [];
   }
   const fields = requestFields(request);
-  const eventName = textFrom(fields.get("event"));
+  const body = objectFrom(safeJson(request.bodyText)) ?? {};
+  const eventName = textFrom(fields.get("event")) ?? textFrom(body.event);
   if (eventName === undefined) {
     return [];
   }
-  const details = objectFrom(safeJson(fields.get("ed"))) ?? {};
-  const person = objectFrom(safeJson(fields.get("pd"))) ?? {};
+  const details = objectFrom(safeJson(fields.get("ed"))) ?? objectFrom(body.ed) ?? {};
+  const person = objectFrom(safeJson(fields.get("pd"))) ?? objectFrom(body.pd) ?? {};
   const items = arrayFrom(details.line_items).map((lineItem): OrderItem => {
     const lineObject = objectFrom(lineItem) ?? {};
     return {
       id: textFrom(lineObject.product_id),
-      name: textFrom(lineObject.product_name),
+      name: nameFrom(lineObject.product_name),
       quantity: numberFrom(lineObject.product_quantity),
     };
   });
+  // Shopify's tag reports every page as a visited one, and says which are a product's.
+  const isOtherPage = String(details.is_product_page) === "false";
+  const step = STEP_BY_EVENT[eventName.toLowerCase()] ?? "visit";
   return [
     {
       networkId: "pinterest",
       eventName,
-      step: STEP_BY_EVENT[eventName.toLowerCase()] ?? "visit",
+      step: step === "product" && isOtherPage ? "visit" : step,
       value: numberFrom(details.value),
       currency: currencyFrom(details.currency),
       items: distinctItems(items),

@@ -44,9 +44,9 @@ Checkout Snitch is an extension by Nick Harder: the web, minus the catch.
 | Permission | Justification |
 |---|---|
 | Host access to all sites | Shops can be on any address, and Chrome only shows an extension the requests of pages it has access to. Checkout Snitch reads only requests to eight trackers. |
-| `webRequest` | Reads requests to the eight trackers, and their bodies, to show the reader what they carry. It only watches: it never changes or delays a request. |
+| `webRequest` | Reads requests to the eight trackers, and their bodies, to show the reader what they carry. Also sees where a tab is redirected, so a checkout or order page is known before it arrives. It only watches: it never changes or delays a request. |
 | `declarativeNetRequest` | Stops those requests with Chrome's own blocking rules: all of them from a tab on a checkout page, and named purchase and checkout events elsewhere. |
-| `webNavigation` | Sees a tab start loading a checkout page, directly or through a redirect, so the stop rule is in place before the page sends anything. Also tells which page of a tab a request came from, so two orders are never mixed up. |
+| `webNavigation` | Sees a tab start loading a checkout page, or coming back to the shop from a payment, so the stop rule is in place before the page sends anything. Also tells which page of a tab a request came from, so two orders are never mixed up. |
 | `scripting` | Draws one small note on an order page after a purchase event was seen, and nowhere else. The switch "Show a note on order pages" turns it off. |
 | `storage` | Keeps the switches, the allowed shops and the past receipts in the browser. |
 

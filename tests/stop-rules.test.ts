@@ -90,13 +90,23 @@ describe("stop rules", () => {
 
   it("stops each network on a checkout tab, and leaves the networks' other pages alone", () => {
     const pattern = new RegExp(COLLECTION_PATH_REGEX);
-    /** True when one of the two tab rules would stop an address. */
+    /** True when one of the tab's rules would stop an address. */
     const isStopped = (address: string): boolean => {
       const host = new URL(address).hostname;
       return (
         COLLECTION_HOSTS.some(
           (collectionHost) => host === collectionHost || host.endsWith(`.${collectionHost}`),
-        ) || pattern.test(address)
+        ) ||
+        pattern.test(address) ||
+        checkoutTabRules(7, 40).some(({ condition }) => {
+          // "||host/path" stops that path on the host and its subdomains.
+          const [filterHost = "", ...path] = (condition.urlFilter ?? "").slice(2).split("/");
+          return (
+            filterHost !== "" &&
+            `.${host}`.endsWith(`.${filterHost}`) &&
+            new URL(address).pathname.startsWith(`/${path.join("/")}`)
+          );
+        })
       );
     };
     for (const address of [
@@ -120,6 +130,8 @@ describe("stop rules", () => {
       "https://alb.reddit.com/rp?event=Purchase",
       "https://bat.bing.net/actionp/0",
       "https://analytics-ipv6.tiktokw.us/ipv6/enrich_ipv6",
+      "https://pagead2.googlesyndication.com/ccm/collect?en=begin_checkout",
+      "https://ade.googlesyndication.com/ddm/activity/src=1;type=sale0",
     ]) {
       expect(isStopped(address), address).toBe(true);
     }
@@ -131,6 +143,7 @@ describe("stop rules", () => {
       "https://www.facebook.com/travel",
       "https://shop.example/tr",
       "https://evilfacebook.com/tr",
+      "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
     ]) {
       expect(isStopped(address), address).toBe(false);
     }
@@ -139,8 +152,9 @@ describe("stop rules", () => {
       expect(rule.condition.resourceTypes).toBeUndefined();
     }
     expect(checkoutTabRules(7, 40).map((rule) => [rule.id, rule.condition.tabIds])).toEqual([
-      [40, [7]],
-      [41, [7]],
+      [40, [7, -1]],
+      [41, [7, -1]],
+      [42, [7, -1]],
     ]);
   });
 

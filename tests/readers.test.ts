@@ -481,3 +481,113 @@ describe("requests as the networks' tags send them now", () => {
     expect(event?.items[0]?.id).toBe("0");
   });
 });
+
+describe("requests as real shops sent them in December 2026", () => {
+  /** SHA-256 of an empty text, sent for a shopper who has typed nothing. */
+  const DIGEST_OF_NOTHING = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+  it("reads every event of Snapchat's JSON, items by name", () => {
+    const events = readAdRequest({
+      url: "https://tr.snapchat.com/p",
+      method: "POST",
+      bodyText: JSON.stringify({
+        ctx: { url: "https://shop.example/checkouts/cn/1" },
+        req: [
+          { t: { pid: "p-1", ev: "PAGE_VIEW", intg: "shopify-wpe" }, del: 94 },
+          {
+            t: {
+              ev: "PURCHASE",
+              e_iids: ["429"],
+              e_ni: 1,
+              e_pr: 49,
+              e_cur: "USD",
+              e_tid: "10432",
+              e_desc: JSON.stringify([{ title: "Blue mug", quantity: 1, variant_id: "429" }]),
+              u_hem: HASHED_EMAIL,
+            },
+          },
+          { log: { name: "HPXHRR" } },
+        ],
+      }),
+    });
+    expect(events.map((event) => event.step)).toEqual(["visit", "purchase"]);
+    expect(events[1]).toMatchObject({
+      value: 49,
+      currency: "USD",
+      orderId: "10432",
+      items: [{ id: "429", name: "Blue mug", quantity: 1 }],
+      personalFields: [{ field: "email", isHashed: true }],
+    });
+  });
+
+  it("does not take the digest of nothing for a shopper's email", () => {
+    const send = (email: string) =>
+      readAdRequest({
+        url: "https://tr.snapchat.com/scs/shopify",
+        method: "POST",
+        bodyText: JSON.stringify({ pid: ["p-1"], u_hem: [email], u_hpn: [DIGEST_OF_NOTHING] }),
+      });
+    expect(send(DIGEST_OF_NOTHING)).toEqual([]);
+    expect(send(HASHED_EMAIL)).toMatchObject([
+      { step: "details", personalFields: [{ field: "email", isHashed: true }] },
+    ]);
+  });
+
+  it("does not take Google's made-up number for an order", () => {
+    const conversion = (orderId: string) =>
+      readAdRequest(
+        getRequest("https://www.googleadservices.com/pagead/conversion/1/", {
+          oid: orderId,
+          label: "abc",
+        }),
+      )[0];
+    expect(conversion("GG_273149658.1797963336")).toMatchObject({ step: "conversion" });
+    expect(conversion("GG_273149658.1797963336")?.orderId).toBeUndefined();
+    expect(conversion("10432")).toMatchObject({ step: "purchase", orderId: "10432" });
+  });
+
+  it("reads Pinterest's JSON body, its started checkout, and names without a variant", () => {
+    const send = (event: string, details: object) =>
+      readAdRequest({
+        url: "https://ct.pinterest.com/v3/",
+        method: "POST",
+        bodyText: JSON.stringify({ event, ed: details, pd: { external_id: HASHED_EMAIL } }),
+      })[0];
+    expect(
+      send("InitiateCheckout", {
+        value: 49,
+        currency: "USD",
+        line_items: [{ product_id: "7", product_name: "Blue mug - null", product_quantity: 1 }],
+      }),
+    ).toMatchObject({
+      step: "checkout",
+      value: 49,
+      items: [{ name: "Blue mug" }],
+      personalFields: [{ field: "customer-id", isHashed: true }],
+    });
+    expect(send("PageVisit", { is_product_page: "false" })?.step).toBe("visit");
+    expect(send("PageVisit", { is_product_page: "true" })?.step).toBe("product");
+  });
+
+  it("reads what Google sends for a shopper who refused cookies", () => {
+    expect(
+      readAdRequest(
+        getRequest("https://pagead2.googlesyndication.com/ccm/collect", {
+          en: "add_to_cart",
+          "ep.value": "41.40",
+        }),
+      ),
+    ).toMatchObject([{ networkId: "google-ads", step: "cart", value: 41.4 }]);
+    const floodlight = (host: string, path: string) =>
+      readAdRequest({ url: `https://${host}${path}`, method: "GET" })[0];
+    expect(
+      floodlight(
+        "ade.googlesyndication.com",
+        "/ddm/activity/src=1;type=non-s0;cat=addto0;qty=1;cost=41.40;ord=15?",
+      ),
+    ).toMatchObject({ networkId: "google-ads", step: "conversion", value: 41.4 });
+    expect(
+      floodlight("1.fls.doubleclick.net", "/activityi;src=1;type=visit;cat=homep0;ord=1?")?.step,
+    ).toBe("visit");
+  });
+});

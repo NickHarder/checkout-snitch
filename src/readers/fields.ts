@@ -136,10 +136,35 @@ export function textFrom(value: unknown): string | undefined {
   return trimmedText === "" ? undefined : trimmedText;
 }
 
+/**
+ * Read a product's name, without the variant shops leave on when there is none: Shopify's
+ * "Blue mug - Default Title", or "Blue mug - null".
+ */
+export function nameFrom(value: unknown): string | undefined {
+  return textFrom(textFrom(value)?.replace(/ - (?:Default Title|null|undefined)$/, ""));
+}
+
 /** Read a three-letter currency code, upper case, or undefined. */
 export function currencyFrom(value: unknown): string | undefined {
   const currencyText = textFrom(value)?.toUpperCase();
   return currencyText !== undefined && /^[A-Z]{3}$/.test(currencyText) ? currencyText : undefined;
+}
+
+/**
+ * The digests of an empty text: MD5, SHA-1, SHA-256 in hex and in base64. Shops' tags send them for
+ * a shopper who has typed nothing, so they say nothing about the person.
+ */
+const DIGESTS_OF_NOTHING: ReadonlySet<string> = new Set([
+  "d41d8cd98f00b204e9800998ecf8427e",
+  "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+  "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+]);
+
+/** True when a personal field's value says something: it is neither empty nor a digest of nothing. */
+export function saysSomething(value: string): boolean {
+  return value !== "" && !DIGESTS_OF_NOTHING.has(value);
 }
 
 /**
@@ -174,7 +199,7 @@ export function personalFieldsFrom(
   for (const [field, names] of namesByField) {
     for (const name of names) {
       const sentText = textFrom(sentValueNamed(name));
-      if (sentText !== undefined) {
+      if (sentText !== undefined && saysSomething(sentText)) {
         found.push({ field, isHashed: isScrambled(sentText) });
         break;
       }

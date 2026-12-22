@@ -68,7 +68,7 @@ const PERSONAL_FIELD_LABELS: Readonly<Record<PersonalField, string>> = {
   city: "city",
   state: "state",
   birthday: "birthday",
-  "customer-id": "customer number",
+  "customer-id": "visitor number",
 };
 
 /** What one network was told, ready to show. */
@@ -189,7 +189,11 @@ export function statusOfError(error: string): DeliveryStatus {
 /** Write an amount in its currency, or the number alone when the currency is unknown. */
 export function moneyText(value: number, currency: string | undefined): string {
   if (currency === undefined) {
-    return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+    const leastDecimals = Number.isInteger(value) ? 0 : 2;
+    return value.toLocaleString("en-US", {
+      minimumFractionDigits: leastDecimals,
+      maximumFractionDigits: 2,
+    });
   }
   try {
     return value.toLocaleString("en-US", { style: "currency", currency });
@@ -318,10 +322,13 @@ export function linesOfEvents(events: readonly AdEvent[]): string[] {
 export function networkSummaries(entries: readonly ReceiptEntry[]): NetworkSummary[] {
   const summaries: Array<{ stepRank: number; summary: NetworkSummary }> = [];
   for (const networkId of NETWORK_IDS_IN_ORDER) {
-    const networkEntries = entries.filter((entry) => entry.event.networkId === networkId);
-    if (networkEntries.length === 0) {
+    const allEntries = entries.filter((entry) => entry.event.networkId === networkId);
+    if (allEntries.length === 0) {
       continue;
     }
+    // What never arrived is told only when it is all there is: the network did not get it.
+    const settledEntries = allEntries.filter((entry) => entry.status !== "failed");
+    const networkEntries = settledEntries.length > 0 ? settledEntries : allEntries;
     const stopped = networkEntries.filter((entry) => entry.status === "stopped");
     const notStopped = networkEntries.filter((entry) => entry.status !== "stopped");
     const isPartlyStopped = stopped.length > 0 && notStopped.length > 0;

@@ -8,6 +8,7 @@ import {
   arrayFrom,
   currencyFrom,
   distinctItems,
+  nameFrom,
   numberFrom,
   objectFrom,
   personalFieldsFrom,
@@ -26,6 +27,7 @@ const STEP_BY_EVENT: Readonly<Record<string, ShoppingStep>> = {
   addtocart: "cart",
   viewcontent: "product",
   pageview: "visit",
+  landingpageview: "visit",
 };
 
 /** `context.user` fields, by what they say about the person. */
@@ -58,13 +60,13 @@ function eventFrom(eventValue: unknown): AdEvent | null {
     const contentObject = objectFrom(content) ?? {};
     return {
       id: textFrom(contentObject.content_id),
-      name: textFrom(contentObject.content_name),
+      name: nameFrom(contentObject.content_name),
       quantity: numberFrom(contentObject.quantity),
     };
   });
   const singleItem: OrderItem[] =
     textFrom(properties.content_id) !== undefined || textFrom(properties.content_name) !== undefined
-      ? [{ id: textFrom(properties.content_id), name: textFrom(properties.content_name) }]
+      ? [{ id: textFrom(properties.content_id), name: nameFrom(properties.content_name) }]
       : [];
   return {
     networkId: "tiktok",
