@@ -52,6 +52,11 @@ const SMALL_PAGES: Readonly<Record<string, string>> = {
       <input name="ev" value="Purchase"><input name="cd[value]" value="12.50">
       <input name="cd[currency]" value="USD"><input name="cd[order_id]" value="F-1">
     </form><script>document.forms[0].submit()</script>`,
+  // An order page whose address does not say so, and whose event is only in the request's body.
+  "/geplaatst": `<script>fetch("https://analytics.tiktok.com/api/v2/pixel", {
+      method: "POST", mode: "no-cors", body: JSON.stringify({
+        event: "CompletePayment", properties: { value: 20, currency: "EUR", order_id: "G-1" } }),
+    })</script>`,
   "/checkouts/second": `<img src="https://www.facebook.com/tr/?ev=Purchase&cd[value]=9&cd[currency]=USD&cd[order_id]=S-2">`,
   "/sandboxed": `<iframe sandbox="allow-scripts" srcdoc='<img
     src="https://www.facebook.com/tr/?ev=Purchase&cd[value]=7&cd[currency]=USD&cd[order_id]=A-1">'></iframe>`,
@@ -85,6 +90,9 @@ beforeAll(async () => {
       "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
     ],
   });
+  await context.route("https://bank.example/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html><h1>Bank</h1>" }),
+  );
   await context.route("https://shop.example/**", async (route) => {
     // A real shop's page takes a network round trip; a page served instantly would race the rule
     // Chrome sets for the tab as the navigation starts.
@@ -283,15 +291,11 @@ describe("Checkout Snitch, end to end", () => {
     const shop = createServer((request, response) => {
       if (request.url === "/cart") {
         response.writeHead(302, { location: "/checkouts/frame" }).end();
-      } else if (request.url === "/pixel.js") {
-        // A network's event waits for its script, one round trip after the page arrives.
-        setTimeout(() => response.end("document.forms[0].submit()"), 150);
       } else {
+        // The page sends its event at once; a real one takes a round trip to arrive.
         response.setHeader("content-type", "text/html");
         const page = SMALL_PAGES[request.url ?? ""] ?? "";
-        response.end(
-          `<!doctype html>${page.replace(/<script>.*<\/script>/, '<script src="/pixel.js"></script>')}`,
-        );
+        setTimeout(() => response.end(`<!doctype html>${page}`), 50);
       }
     });
     await new Promise<void>((resolve) => shop.listen(0, "127.0.0.1", resolve));
@@ -302,6 +306,65 @@ describe("Checkout Snitch, end to end", () => {
     const { popup } = await popupCards(tabId, "Stopped", 1);
     expect(deliveredCounts.size).toBe(0);
     await popup.close();
+    await page.close();
+    shop.close();
+  });
+
+  it("stops an order page whose address does not say so, on the way back from a payment", async () => {
+    await startAfresh();
+    const page = await context.newPage();
+    const address = "https://shop.example/geplaatst";
+    await page.goto("https://shop.example/checkouts/leaving");
+    // The shop and the bank send the tab on, as no typed address would.
+    for (const nextAddress of ["https://bank.example/3ds", address]) {
+      await page.evaluate((next) => {
+        location.href = next;
+      }, nextAddress);
+      await page.waitForURL(nextAddress);
+    }
+    const { popup, cards } = await popupCards(await tabIdOf(address), "Stopped", 1);
+    expect(cards[0]).toContain("Purchase · €20.00");
+    await popup.close();
+    await page.reload();
+    await page.waitForTimeout(500);
+    expect(deliveredCounts.size).toBe(0);
+    await page.close();
+  });
+
+  it("stops what a shop's background worker sends while a tab is at the checkout", async () => {
+    const shop = createServer((request, response) => {
+      const isWorker = request.url === "/worker.js";
+      response.setHeader("content-type", isWorker ? "text/javascript" : "text/html");
+      response.end(
+        isWorker
+          ? `oninstall = () => skipWaiting(); onactivate = (event) => event.waitUntil(clients.claim());
+             onmessage = () => fetch("https://www.google.com/g/collect?v=2&en=begin_checkout",
+               { method: "POST", mode: "no-cors" }).catch(() => {});`
+          : `<!doctype html><script>navigator.serviceWorker.register("/worker.js");
+             navigator.serviceWorker.ready.then((ready) => ready.active.postMessage("send"));</script>`,
+      );
+    });
+    await new Promise<void>((resolve) => shop.listen(0, "127.0.0.1", resolve));
+    const shopAddress = `http://127.0.0.1:${(shop.address() as AddressInfo).port}`;
+    await worker.evaluate(() => {
+      const seen: string[] = [];
+      Object.assign(globalThis, { workerErrors: seen });
+      chrome.webRequest.onErrorOccurred.addListener(
+        ({ tabId, error }) => {
+          if (tabId < 0) {
+            seen.push(error);
+          }
+        },
+        { urls: ["*://www.google.com/g/*"] },
+      );
+    });
+    const page = await context.newPage();
+    await page.goto(`${shopAddress}/checkout`);
+    await expect
+      .poll(() =>
+        worker.evaluate(() => (globalThis as unknown as { workerErrors: string[] }).workerErrors),
+      )
+      .toEqual(["net::ERR_BLOCKED_BY_CLIENT"]);
     await page.close();
     shop.close();
   });

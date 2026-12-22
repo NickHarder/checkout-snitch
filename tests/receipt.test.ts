@@ -432,3 +432,14 @@ describe("honest answers", () => {
     );
   });
 });
+
+describe("what never arrived", () => {
+  it("is not listed as sent beside what was stopped", () => {
+    const stopped = entry(META_PURCHASE, "stopped");
+    const lost = entry(bareEvent("meta", "visit"), "failed");
+    const [summary] = networkSummaries([stopped, lost]);
+    expect(summary).toMatchObject({ statusLabel: "Stopped", isAllStopped: true });
+    expect(summary?.sentLines).toBeUndefined();
+    expect(networkSummaries([lost])[0]?.statusLabel).toBe("Didn't arrive");
+  });
+});

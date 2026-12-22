@@ -1,8 +1,8 @@
 /**
  * Chrome's blocking rules (`declarativeNetRequest`), built from the networks list. Two kinds:
  * rules that stop shopping events whose details sit in the address, on every page (dynamic rules,
- * ids from 1); and two rules per checkout tab that stop every request to every network from that
- * tab (session rules). Allowed sites are left out of both, and a tab on one has a rule that lets
+ * ids from 1); and a few rules per checkout tab that stop every request to every network from that
+ * tab and from background workers (session rules). Allowed sites are left out of both, and a tab on one has a rule that lets
  * everything through. No rule names resource types, so Chrome
  * applies each to everything but the page itself: networks also post events into hidden frames.
  */
@@ -47,6 +47,11 @@ export const COLLECTION_HOSTS: readonly string[] = AD_NETWORKS.flatMap(
   (network) => network.collectionHosts,
 );
 
+/** Every filter for a collection address the regular expression has no room for. */
+const COLLECTION_FILTERS: readonly string[] = AD_NETWORKS.flatMap(
+  (network) => network.collectionFilters ?? [],
+);
+
 /**
  * One small regular expression for the collection addresses on shared hosts (Facebook, Google):
  * an optional run of subdomains, then one of the networks' host-and-path beginnings. Kept short,
@@ -78,9 +83,16 @@ export function tabRuleOf(tabRules: readonly chrome.declarativeNetRequest.Rule[]
 }
 
 /**
- * Return the two rules that stop every request to the networks from one tab: one by host, one by
- * address. Their ids are `firstRuleId` and the next; the worker finds a tab's rules again by
- * their `tabIds`, so the ids only have to be unused.
+ * The tab number Chrome gives requests that come from no tab. Google's tag posts from a background
+ * worker of the shop's site, so while a tab is at a checkout those are stopped too.
+ */
+const NO_TAB_ID = -1;
+
+/**
+ * Return the rules that stop every request to the networks from one tab, and from background
+ * workers while it is there: one by host, one by address, and one for each filter. Their ids count
+ * up from `firstRuleId`; the worker finds a tab's rules again by their `tabIds`, so the ids only
+ * have to be unused.
  */
 export function checkoutTabRules(
   tabId: number,
@@ -93,7 +105,7 @@ export function checkoutTabRules(
       action: BLOCK_ACTION,
       condition: {
         requestDomains: [...COLLECTION_HOSTS],
-        tabIds: [tabId],
+        tabIds: [tabId, NO_TAB_ID],
       },
     },
     {
@@ -103,8 +115,14 @@ export function checkoutTabRules(
       condition: {
         regexFilter: COLLECTION_PATH_REGEX,
         isUrlFilterCaseSensitive: true,
-        tabIds: [tabId],
+        tabIds: [tabId, NO_TAB_ID],
       },
     },
+    ...COLLECTION_FILTERS.map((urlFilter, filterIndex) => ({
+      id: firstRuleId + 2 + filterIndex,
+      priority: 1,
+      action: BLOCK_ACTION,
+      condition: { urlFilter, tabIds: [tabId, NO_TAB_ID] },
+    })),
   ];
 }

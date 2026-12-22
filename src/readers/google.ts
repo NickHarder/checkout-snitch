@@ -1,7 +1,9 @@
 /**
  * Google: Ads conversions (`/pagead/conversion/` and `/ccm/conversion/` on `googleadservices.com`,
- * `/pagead/1p-conversion/` and `/measurement/` on `google.com`), Ads events (`google.com/ccm/collect`),
- * the person's details on their own (`/form-data/`), remarketing (`googleads.g.doubleclick.net`),
+ * `/pagead/1p-conversion/` and `/measurement/` on `google.com`), Ads events (`/ccm/collect` on
+ * `google.com`, `doubleclick.net` and, for a shopper who refused cookies, `googlesyndication.com`),
+ * the person's details on their own (`/form-data/`), remarketing (`googleads.g.doubleclick.net`,
+ * `google.com/rmkt/`), Floodlight activities (`/ddm/activity/`, `/activity;`, `/activityi;`),
  * and Analytics 4 (`/g/collect`), whose body can hold several events, one per line, that share the
  * address's fields.
  */
@@ -21,6 +23,7 @@ import {
   numberFrom,
   requestFields,
   safeUrl,
+  saysSomething,
   textFrom,
 } from "./fields.ts";
 
@@ -59,7 +62,7 @@ const USER_DATA_CODES: Readonly<Record<string, PersonalFieldSent["field"]>> = {
 };
 
 /** What a Google Ads address collects: a conversion, a named event, the person's details, a visit. */
-type GoogleAdsAddressKind = "conversion" | "event" | "details" | "remarketing";
+type GoogleAdsAddressKind = "conversion" | "event" | "details" | "remarketing" | "floodlight";
 
 /** Return what a Google Ads address collects, or undefined when it is not one that is read. */
 export function googleAdsAddressKind(address: string): GoogleAdsAddressKind | undefined {
@@ -68,6 +71,14 @@ export function googleAdsAddressKind(address: string): GoogleAdsAddressKind | un
     return undefined;
   }
   const { hostname, pathname } = url;
+  if (/(?:^|\.)(?:doubleclick\.net|googlesyndication\.com)$/.test(hostname)) {
+    if (/^\/(?:ddm\/)?activityi?[/;]/.test(pathname)) {
+      return "floodlight";
+    }
+    if (/^\/ccm\/(?:s\/)?collect$/.test(pathname)) {
+      return "event";
+    }
+  }
   if (hostname === "googleads.g.doubleclick.net") {
     return pathname.startsWith("/pagead/viewthroughconversion/") ? "remarketing" : undefined;
   }
@@ -79,6 +90,9 @@ export function googleAdsAddressKind(address: string): GoogleAdsAddressKind | un
   }
   if (pathname === "/ccm/collect") {
     return "event";
+  }
+  if (pathname.startsWith("/rmkt/collect/")) {
+    return "remarketing";
   }
   return /^\/(?:(?:pagead|ccm|measurement)\/(?:1p-)?conversion)(?:\/|$)/.test(pathname)
     ? "conversion"
@@ -92,6 +106,7 @@ export function isGoogleAnalyticsAddress(address: string): boolean {
     url !== null &&
     (/(?:^|\.)google-analytics\.com$/.test(url.hostname) ||
       url.hostname === "analytics.google.com" ||
+      url.hostname === "stats.g.doubleclick.net" ||
       url.hostname === "www.google.com") &&
     /^\/g\/(?:s\/)?collect$/.test(url.pathname)
   );
@@ -111,7 +126,7 @@ export function userDataFields(userDataText: string | undefined): PersonalFieldS
     const code = part.slice(0, Math.max(0, separatorIndex)).replace(/\d+$/, "");
     const sentText = part.slice(separatorIndex + 1);
     const field = USER_DATA_CODES[code];
-    if (field !== undefined && sentText !== "" && !found.has(field)) {
+    if (field !== undefined && saysSomething(sentText) && !found.has(field)) {
       // "e1." marks a value Google's tag encrypted, which is scrambled too.
       found.set(field, { field, isHashed: isScrambled(sentText) || sentText.startsWith("e1.") });
     }
@@ -152,7 +167,11 @@ function remarketingEvent(fields: ReadonlyMap<string, string>): AdEvent {
  */
 function conversionEvent(fields: ReadonlyMap<string, string>): AdEvent {
   const eventName = textFrom(fields.get("en")) ?? "Conversion";
-  const orderId = textFrom(fields.get("oid")) ?? textFrom(fields.get("transaction_id"));
+  // Google's tag makes up a number, GG_123.456, for an event the shop gave none.
+  const isMadeUpNumber = /^GG_[\d.]+$/.test(fields.get("oid") ?? "");
+  const orderId =
+    (isMadeUpNumber ? undefined : textFrom(fields.get("oid"))) ??
+    textFrom(fields.get("transaction_id"));
   const saysPurchase = orderId !== undefined || fields.get("bttype") === "purchase";
   return {
     networkId: "google-ads",
@@ -166,11 +185,31 @@ function conversionEvent(fields: ReadonlyMap<string, string>): AdEvent {
   };
 }
 
+/**
+ * Read a Floodlight activity, whose fields are `;name=value` parts of the path. The shop picks what
+ * each one counts, so one with an amount is a conversion, not surely an order.
+ */
+function floodlightEvent(address: string): AdEvent {
+  const fields = remarketingData(safeUrl(address)?.pathname);
+  const value = numberFrom(fields.get("cost"));
+  return {
+    networkId: "google-ads",
+    eventName: `Floodlight${fields.has("cat") ? `: ${textFrom(fields.get("cat"))}` : ""}`,
+    step: value === undefined ? "visit" : "conversion",
+    value,
+    items: [],
+    personalFields: [],
+  };
+}
+
 /** Read one Google Ads request. */
 export function readGoogleAds(request: SeenRequest): AdEvent[] {
   const kind = googleAdsAddressKind(request.url);
   if (kind === undefined) {
     return [];
+  }
+  if (kind === "floodlight") {
+    return [floodlightEvent(request.url)];
   }
   const fields = requestFields(request);
   if (kind === "remarketing") {
