@@ -39,12 +39,16 @@ export function isSiteAllowed(site: string, allowedSites: readonly string[]): bo
   );
 }
 
-/** Return the allowed sites with one added or removed, sorted, without duplicates. */
+/**
+ * Return the allowed sites with one added or removed, sorted, without duplicates. Removing
+ * `checkout.shop.example` also removes `shop.example`, whose entry is what allowed it.
+ */
 export function allowedSitesWith(
   allowedSites: readonly string[],
   site: string,
   isAllowed: boolean,
 ): string[] {
-  const others = allowedSites.filter((allowedSite) => allowedSite !== site);
-  return (isAllowed ? [...others, site] : others).sort();
+  return isAllowed
+    ? [...new Set([...allowedSites, site])].sort()
+    : allowedSites.filter((allowedSite) => !isSiteAllowed(site, [allowedSite])).sort();
 }

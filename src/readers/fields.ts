@@ -26,6 +26,26 @@ export function fieldsOfQuery(queryText: string): Map<string, string> {
   return fields;
 }
 
+/**
+ * Return the fields of a `multipart/form-data` body Chrome handed over as bytes, or none when the
+ * text is not one. Meta posts its larger events this way.
+ */
+export function fieldsOfMultipart(bodyText: string): Map<string, string> {
+  const fields = new Map<string, string>();
+  const boundary = /^--[^\r\n]+/.exec(bodyText)?.[0];
+  if (boundary === undefined) {
+    return fields;
+  }
+  for (const part of bodyText.split(boundary)) {
+    const headerEnd = part.indexOf("\r\n\r\n");
+    const name = /;\s*name="([^"]*)"/i.exec(part.slice(0, Math.max(0, headerEnd)))?.[1];
+    if (name !== undefined && !fields.has(name)) {
+      fields.set(name, part.slice(headerEnd + 4).replace(/\r\n$/, ""));
+    }
+  }
+  return fields;
+}
+
 /** Return every field of a request, the address's first, then the body's for names not yet seen. */
 export function requestFields(request: SeenRequest): RequestFields {
   const fields = fieldsOfQuery(safeUrl(request.url)?.search ?? "");
@@ -35,8 +55,11 @@ export function requestFields(request: SeenRequest): RequestFields {
       fields.set(name, firstValue);
     }
   }
-  if (request.bodyText !== undefined && looksUrlEncoded(request.bodyText)) {
-    for (const [name, value] of fieldsOfQuery(request.bodyText)) {
+  if (request.bodyText !== undefined) {
+    const bodyFields = looksUrlEncoded(request.bodyText)
+      ? fieldsOfQuery(request.bodyText)
+      : fieldsOfMultipart(request.bodyText);
+    for (const [name, value] of bodyFields) {
       if (!fields.has(name)) {
         fields.set(name, value);
       }
@@ -66,7 +89,10 @@ export function safeJson(text: string | undefined): unknown {
   }
 }
 
-/** Read a number from a field's value or a JSON value; anything else gives undefined. */
+/**
+ * Read a number from a field's value or a JSON value; anything else gives undefined. A comma before
+ * one or two last digits is a decimal comma ("41,99"); any other comma groups thousands.
+ */
 export function numberFrom(value: unknown): number | undefined {
   if (typeof value === "number") {
     return Number.isFinite(value) ? value : undefined;
@@ -74,11 +100,28 @@ export function numberFrom(value: unknown): number | undefined {
   if (typeof value !== "string" || value.trim() === "") {
     return undefined;
   }
-  const parsedNumber = Number(value.replace(/[,\s]/g, ""));
+  const compactText = value.replace(/\s/g, "");
+  const parsedNumber = Number(
+    /,\d{1,2}$/.test(compactText)
+      ? compactText
+          .replace(/\./g, "")
+          .replace(/,(?=\d{1,2}$)/, ".")
+          .replace(/,/g, "")
+      : compactText.replace(/,/g, ""),
+  );
   return Number.isFinite(parsedNumber) ? parsedNumber : undefined;
 }
 
-/** Read a non-empty string from a JSON or field value, numbers written out. */
+/** The longest text kept from one field: a page can write anything into a request. */
+const MOST_TEXT_CHARACTERS = 200;
+
+/** The most items kept from one event. */
+const MOST_ITEMS = 50;
+
+/** Characters that draw nothing or reorder the text around them: controls and direction marks. */
+const INVISIBLE_CHARACTERS = /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu;
+
+/** Read a non-empty, printable string from a JSON or field value, numbers written out. */
 export function textFrom(value: unknown): string | undefined {
   if (typeof value === "number" && Number.isFinite(value)) {
     return String(value);
@@ -86,7 +129,10 @@ export function textFrom(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
-  const trimmedText = value.trim();
+  const trimmedText = value
+    .slice(0, MOST_TEXT_CHARACTERS)
+    .replace(INVISIBLE_CHARACTERS, " ")
+    .trim();
   return trimmedText === "" ? undefined : trimmedText;
 }
 
@@ -96,9 +142,12 @@ export function currencyFrom(value: unknown): string | undefined {
   return currencyText !== undefined && /^[A-Z]{3}$/.test(currencyText) ? currencyText : undefined;
 }
 
-/** True when a value is a lowercase or uppercase SHA-256 hex digest, how networks scramble. */
-export function isSha256Hex(value: string): boolean {
-  return /^[0-9a-f]{64}$/i.test(value.trim());
+/**
+ * True when a value is a digest, how networks scramble: MD5, SHA-1 or SHA-256 in hex, or SHA-256 in
+ * base64 (43 characters, how Google's tag writes it).
+ */
+export function isScrambled(value: string): boolean {
+  return /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}|[\w+/-]{43}=?)$/i.test(value.trim());
 }
 
 /** Return a JSON value as a plain object, or undefined. */
@@ -126,7 +175,7 @@ export function personalFieldsFrom(
     for (const name of names) {
       const sentText = textFrom(sentValueNamed(name));
       if (sentText !== undefined) {
-        found.push({ field, isHashed: isSha256Hex(sentText) });
+        found.push({ field, isHashed: isScrambled(sentText) });
         break;
       }
     }
@@ -134,7 +183,7 @@ export function personalFieldsFrom(
   return found;
 }
 
-/** Keep only items that name something, and drop duplicates by id or name. */
+/** Keep only items that name something, drop duplicates by id or name, and keep at most 50. */
 export function distinctItems(items: readonly OrderItem[]): OrderItem[] {
   const seenKeys = new Set<string>();
   const kept: OrderItem[] = [];
@@ -145,6 +194,14 @@ export function distinctItems(items: readonly OrderItem[]): OrderItem[] {
     }
     seenKeys.add(itemKey);
     kept.push(item);
+    if (kept.length === MOST_ITEMS) {
+      break;
+    }
   }
   return kept;
+}
+
+/** Read a comma-separated list of product ids. */
+export function itemsFromIds(idsText: string | undefined): OrderItem[] {
+  return distinctItems((idsText ?? "").split(",").map((itemId) => ({ id: textFrom(itemId) })));
 }

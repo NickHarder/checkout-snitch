@@ -6,24 +6,22 @@
  * styles cannot reach it, and never takes focus.
  */
 
-/** The note's element name, one per page. */
-export const ORDER_NOTE_TAG = "checkout-snitch-note";
-
 /**
- * Draw or update the note. `receiptId` is passed back when the shopper asks to see the receipt.
+ * Draw or update the note. `receiptId` is passed back when the shopper asks to see the receipt; it
+ * is "" when none was saved (incognito), and the note then has no such button. Once closed, the
+ * note stays closed for that page.
  * Runs in the page: everything it uses is defined inside it.
  */
 export function drawOrderNote(noteText: string, receiptId: string): void {
-  const tagName = "checkout-snitch-note";
-  type NoteHost = HTMLElement & { noteTextElement?: HTMLElement };
-  const existingHost = document.querySelector<NoteHost>(tagName);
-  if (existingHost !== null) {
-    if (existingHost.noteTextElement !== undefined) {
-      existingHost.noteTextElement.textContent = noteText;
+  // Kept in the extension's own world, where the page can neither read nor plant it.
+  const world = globalThis as { checkoutSnitchNoteText?: HTMLElement };
+  if (world.checkoutSnitchNoteText !== undefined) {
+    if (world.checkoutSnitchNoteText.textContent !== noteText) {
+      world.checkoutSnitchNoteText.textContent = noteText;
     }
     return;
   }
-  const host = document.createElement(tagName) as NoteHost;
+  const host = document.createElement("checkout-snitch-note");
   host.style.setProperty("all", "initial");
   host.style.setProperty("position", "fixed");
   host.style.setProperty("inset-block-end", "16px");
@@ -37,7 +35,7 @@ export function drawOrderNote(noteText: string, receiptId: string): void {
       --ground: #ffffff; --ink: #1f2430; --muted: #666a76; --hairline: #e4ded1;
       --accent: #8e1f57; --on-accent: #ffffff;
       box-sizing: border-box; max-width: 340px; padding: 14px 16px 12px;
-      font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+      overflow-wrap: anywhere; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
       color: var(--ink); background: var(--ground);
       border: 1px solid var(--hairline); border-inline-start: 4px solid var(--accent);
       border-radius: 10px; box-shadow: 0 6px 24px rgba(31, 36, 48, 0.18);
@@ -61,15 +59,15 @@ export function drawOrderNote(noteText: string, receiptId: string): void {
   `;
   const card = document.createElement("div");
   card.className = "card";
-  card.setAttribute("role", "status");
-  card.setAttribute("aria-live", "polite");
+  card.setAttribute("role", "region");
+  card.setAttribute("aria-label", "Checkout Snitch");
   const name = document.createElement("p");
   name.className = "name";
   name.textContent = "Checkout Snitch";
   const text = document.createElement("p");
   text.className = "text";
-  text.textContent = noteText;
-  host.noteTextElement = text;
+  text.setAttribute("role", "status");
+  world.checkoutSnitchNoteText = text;
   const actions = document.createElement("div");
   actions.className = "actions";
   const closeButton = document.createElement("button");
@@ -85,8 +83,13 @@ export function drawOrderNote(noteText: string, receiptId: string): void {
   receiptButton.addEventListener("click", () => {
     void chrome.runtime.sendMessage({ kind: "open-receipt", receiptId });
   });
-  actions.append(closeButton, receiptButton);
+  actions.append(closeButton);
+  if (receiptId !== "") {
+    actions.append(receiptButton);
+  }
   card.append(name, text, actions);
   shadow.append(style, card);
   (document.body ?? document.documentElement).append(host);
+  // Written after the status line is on the page, so a screen reader announces it.
+  text.textContent = noteText;
 }

@@ -298,3 +298,186 @@ describe("Pinterest, Snapchat, Reddit, Microsoft", () => {
     expect(readAdRequest({ url: "not an address", method: "GET" })).toEqual([]);
   });
 });
+
+describe("requests as the networks' tags send them now", () => {
+  it("reads a Meta purchase posted as multipart, with details picked up from the form", () => {
+    const boundary = "----WebKitFormBoundaryabc";
+    const fields = {
+      ev: "Purchase",
+      "cd[value]": "41,99",
+      "udff[em]": HASHED_EMAIL,
+      "ud[st]": "or",
+    };
+    const bodyText = `${Object.entries(fields)
+      .map(
+        ([name, value]) =>
+          `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
+      )
+      .join("")}--${boundary}--\r\n`;
+    const [event] = readAdRequest({
+      url: "https://www.facebook.com/tr/",
+      method: "POST",
+      bodyText,
+    });
+    expect(event).toMatchObject({
+      step: "purchase",
+      value: 41.99,
+      personalFields: [
+        { field: "email", isHashed: true },
+        { field: "state", isHashed: false },
+      ],
+    });
+  });
+
+  it("reads Meta's second address", () => {
+    const address = "https://www.facebook.com/privacy_sandbox/pixel/register/trigger/";
+    expect(readAdRequest(getRequest(address, { ev: "Purchase" }))[0]?.step).toBe("purchase");
+  });
+
+  it("reads Google's base64 hashes and numbered name fields as scrambled", () => {
+    const hash = `${"Ab1-_".repeat(8)}xyz`;
+    const [event] = readAdRequest(
+      getRequest("https://www.googleadservices.com/pagead/conversion/1/", {
+        oid: "1",
+        em: `tv.1~em.${hash}~pn.${hash}~fn0.${hash}~ln0.${hash}~pc0.97201`,
+      }),
+    );
+    expect(event?.personalFields).toEqual([
+      { field: "email", isHashed: true },
+      { field: "phone", isHashed: true },
+      { field: "name", isHashed: true },
+      { field: "postcode", isHashed: false },
+    ]);
+  });
+
+  it("does not call a sign-up conversion a purchase", () => {
+    for (const path of ["pagead/conversion/1/", "ccm/conversion/1"]) {
+      const [event] = readAdRequest(
+        getRequest(`https://www.googleadservices.com/${path}`, { en: "conversion", value: "1" }),
+      );
+      expect(event?.step).toBe("conversion");
+    }
+    const [named] = readAdRequest(
+      getRequest("https://www.google.com/measurement/conversion/", { en: "purchase" }),
+    );
+    expect(named?.step).toBe("purchase");
+    const [action] = readAdRequest(
+      getRequest("https://bat.bing.com/action/0", { evt: "custom", ea: "newsletter", gv: "5" }),
+    );
+    expect(action?.step).toBe("conversion");
+  });
+
+  it("reads Google Ads events and details sent on their own, and Analytics on google.com", () => {
+    const [cart] = readAdRequest(
+      getRequest("https://www.google.com/ccm/collect", { en: "add_to_cart", "epn.value": "99.95" }),
+    );
+    expect(cart).toMatchObject({ networkId: "google-ads", step: "cart", value: 99.95 });
+    const [details] = readAdRequest(
+      getRequest("https://www.google.com/ccm/form-data/1", { em: `tv.1~em.${HASHED_EMAIL}` }),
+    );
+    expect(details).toMatchObject({ networkId: "google-ads", step: "details" });
+    const [order] = readAdRequest(
+      getRequest("https://www.google.com/g/collect", { en: "purchase", "ep.transaction_id": "7" }),
+    );
+    expect(order).toMatchObject({ networkId: "google-analytics", step: "purchase", orderId: "7" });
+  });
+
+  it("reads Snapchat's short names", () => {
+    const [event] = readAdRequest(
+      getRequest("https://tr.snapchat.com/p", {
+        ev: "PURCHASE",
+        e_pr: "42.22",
+        e_cur: "EUR",
+        e_tid: "TRANS-1",
+        e_ni: "2",
+        e_iids: "A12,B20",
+        u_hem: HASHED_EMAIL,
+        u_fn: HASHED_EMAIL,
+      }),
+    );
+    expect(event).toMatchObject({
+      value: 42.22,
+      currency: "EUR",
+      orderId: "TRANS-1",
+      itemCount: 2,
+      items: [{ id: "A12" }, { id: "B20" }],
+      personalFields: [{ field: "email" }, { field: "name" }],
+    });
+  });
+
+  it("reads Reddit's form post, its decimal comma and its transaction number", () => {
+    const [event] = readAdRequest({
+      url: "https://alb.reddit.com/rp?id=a2_x&event=Purchase",
+      method: "POST",
+      formFields: {
+        "m.valueDecimal": ["41,99"],
+        "m.transactionId": ["10432"],
+        "m.conversionId": [HASHED_EMAIL],
+        em: [HASHED_EMAIL],
+        pn: ["+15551234567"],
+      },
+    });
+    expect(event).toMatchObject({
+      step: "purchase",
+      value: 41.99,
+      orderId: "10432",
+      personalFields: [
+        { field: "email", isHashed: true },
+        { field: "phone", isHashed: false },
+      ],
+    });
+  });
+
+  it("reads Microsoft's other addresses and nested details, and skips consent and page-close pings", () => {
+    const [event] = readAdRequest(
+      getRequest("https://bat.bing.net/actionp/0", {
+        evt: "custom",
+        ea: "purchase",
+        ecomm_totalvalue: "99.95",
+        pid: `em=${HASHED_EMAIL}&ph=${HASHED_EMAIL}`,
+      }),
+    );
+    expect(event).toMatchObject({
+      step: "purchase",
+      value: 99.95,
+      personalFields: [{ field: "email" }, { field: "phone" }],
+    });
+    for (const evt of ["pageHide", "consent"]) {
+      expect(readAdRequest(getRequest("https://bat.bing.com/actionp/0", { evt }))).toEqual([]);
+    }
+  });
+
+  it("reads TikTok's Shopify address and skips its heartbeats", () => {
+    const bodyText = JSON.stringify({
+      event: "Purchase",
+      context: { user: { auto_email: HASHED_EMAIL } },
+    });
+    for (const [path, count] of [
+      ["shopify_pixel/act", 1],
+      ["pixel/act", 1],
+      ["pixel/inter", 0],
+    ]) {
+      const events = readAdRequest({
+        url: `https://analytics.tiktok.com/api/v2/${path}`,
+        method: "POST",
+        bodyText,
+      });
+      expect(events, String(path)).toHaveLength(Number(count));
+    }
+  });
+
+  it("cuts a page's endless text short and drops characters that hide or reorder it", () => {
+    const [event] = readAdRequest(
+      getRequest("https://www.facebook.com/tr/", {
+        ev: "Purchase",
+        "cd[order_id]": "9".repeat(5000),
+        "cd[contents]": JSON.stringify(
+          Array.from({ length: 400 }, (_, index) => ({ id: `\u202e${index}` })),
+        ),
+      }),
+    );
+    expect(event?.orderId).toHaveLength(200);
+    expect(event?.items).toHaveLength(50);
+    expect(event?.items[0]?.id).toBe("0");
+  });
+});

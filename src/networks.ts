@@ -1,9 +1,11 @@
 /**
- * The ad networks Checkout Snitch knows: each one's name as shown, the addresses Chrome is asked
- * to report (`webRequest` match patterns), the Chrome blocking filters that stop it on a checkout
- * tab, the filters that stop its shopping events everywhere, and its reader.
+ * The ad networks Checkout Snitch knows: the addresses Chrome is asked to report for
+ * each (`webRequest` match patterns), the Chrome blocking filters that stop it on a checkout tab,
+ * the filters that stop its shopping events everywhere, and its reader. The addresses come from
+ * EasyPrivacy and DuckDuckGo's Tracker Radar.
  */
 import type { AdEvent, NetworkId, SeenRequest } from "./ad-event.ts";
+import { safeUrl } from "./readers/fields.ts";
 import { readGoogleAds, readGoogleAnalytics } from "./readers/google.ts";
 import { readMeta } from "./readers/meta.ts";
 import { readMicrosoft } from "./readers/microsoft.ts";
@@ -15,8 +17,6 @@ import { readTikTok } from "./readers/tiktok.ts";
 /** One ad network. */
 export interface AdNetwork {
   readonly id: NetworkId;
-  /** The name a shopper knows it by. */
-  readonly displayName: string;
   /** Chrome match patterns for the addresses where it collects. */
   readonly matchPatterns: readonly string[];
   /** Hosts that only collect ad data, every request to which is stopped on a checkout tab. */
@@ -35,105 +35,103 @@ export interface AdNetwork {
 export const AD_NETWORKS: readonly AdNetwork[] = [
   {
     id: "meta",
-    displayName: "Meta",
-    matchPatterns: ["*://*.facebook.com/tr*"],
+    matchPatterns: ["*://*.facebook.com/tr*", "*://*.facebook.com/privacy_sandbox/pixel/*"],
     collectionHosts: [],
-    collectionPathPatterns: ["facebook\\.com/tr"],
-    everywhereFilters: [
-      "||facebook.com/tr*ev=Purchase",
-      "||facebook.com/tr*ev=InitiateCheckout",
-      "||facebook.com/tr*ev=AddPaymentInfo",
-    ],
+    collectionPathPatterns: ["facebook\\.com/(tr[/?]|tr$|privacy_sandbox/)"],
+    everywhereFilters: ["Purchase", "InitiateCheckout", "AddPaymentInfo"].flatMap((eventName) => [
+      `||facebook.com/tr*^ev=${eventName}^`,
+      `||facebook.com/privacy_sandbox/pixel/*^ev=${eventName}^`,
+    ]),
     read: readMeta,
   },
   {
     id: "tiktok",
-    displayName: "TikTok",
-    matchPatterns: ["*://analytics.tiktok.com/api/v2/pixel*"],
-    collectionHosts: ["analytics.tiktok.com"],
+    matchPatterns: ["*://analytics.tiktok.com/*"],
+    collectionHosts: [
+      "analytics.tiktok.com",
+      "analytics-sg.tiktok.com",
+      "analytics-ipv6.tiktokw.us",
+    ],
     collectionPathPatterns: [],
     everywhereFilters: [],
     read: readTikTok,
   },
   {
     id: "google-ads",
-    displayName: "Google Ads",
     matchPatterns: [
-      "*://*.googleadservices.com/pagead/conversion/*",
-      "*://www.google.com/pagead/1p-conversion/*",
+      "*://*.googleadservices.com/*",
+      "*://www.google.com/pagead/*",
+      "*://www.google.com/ccm/*",
+      "*://www.google.com/measurement/*",
       "*://googleads.g.doubleclick.net/pagead/viewthroughconversion/*",
     ],
-    collectionHosts: ["googleadservices.com", "googleads.g.doubleclick.net"],
-    collectionPathPatterns: ["google\\.com/pagead/1p-conversion/"],
+    collectionHosts: ["googleadservices.com", "doubleclick.net"],
+    collectionPathPatterns: [
+      "google\\.[a-z]+(\\.[a-z]+)?/(pagead|ccm|rmkt|measurement|ads|g/s|g/collect)",
+    ],
     everywhereFilters: [
       "||googleadservices.com/pagead/conversion/",
+      "||googleadservices.com/ccm/conversion/",
       "||google.com/pagead/1p-conversion/",
+      "||google.com/measurement/conversion",
+      "||google.com/measurement/1p-conversion",
+      "||google.com/ccm/*^en=purchase^",
+      "||doubleclick.net/ccm/*^en=purchase^",
     ],
     read: readGoogleAds,
   },
   {
     id: "google-analytics",
-    displayName: "Google Analytics",
-    matchPatterns: ["*://*.google-analytics.com/g/collect*", "*://analytics.google.com/g/collect*"],
-    collectionHosts: ["google-analytics.com"],
-    collectionPathPatterns: ["analytics\\.google\\.com/g/collect"],
+    matchPatterns: [
+      "*://*.google-analytics.com/g/*",
+      "*://analytics.google.com/g/*",
+      "*://www.google.com/g/*",
+    ],
+    collectionHosts: ["google-analytics.com", "analytics.google.com"],
+    collectionPathPatterns: [],
     everywhereFilters: [
-      "||google-analytics.com/g/collect*en=purchase",
-      "||analytics.google.com/g/collect*en=purchase",
+      "||google-analytics.com/g/*^en=purchase^",
+      "||analytics.google.com/g/*^en=purchase^",
+      "||www.google.com/g/*^en=purchase^",
     ],
     read: readGoogleAnalytics,
   },
   {
     id: "pinterest",
-    displayName: "Pinterest",
     matchPatterns: ["*://ct.pinterest.com/*"],
     collectionHosts: ["ct.pinterest.com"],
     collectionPathPatterns: [],
-    everywhereFilters: ["||ct.pinterest.com/*event=checkout"],
+    everywhereFilters: ["||ct.pinterest.com/*^event=checkout^"],
     read: readPinterest,
   },
   {
     id: "snapchat",
-    displayName: "Snapchat",
     matchPatterns: ["*://tr.snapchat.com/*", "*://tr6.snapchat.com/*"],
     collectionHosts: ["tr.snapchat.com", "tr6.snapchat.com"],
     collectionPathPatterns: [],
-    everywhereFilters: [],
+    everywhereFilters: ["||tr.snapchat.com/p*^ev=PURCHASE^", "||tr6.snapchat.com/p*^ev=PURCHASE^"],
     read: readSnapchat,
   },
   {
     id: "reddit",
-    displayName: "Reddit",
-    matchPatterns: ["*://alb.reddit.com/rp.gif*"],
+    matchPatterns: ["*://alb.reddit.com/rp*"],
     collectionHosts: ["alb.reddit.com"],
     collectionPathPatterns: [],
-    everywhereFilters: ["||alb.reddit.com/rp.gif*event=Purchase"],
+    everywhereFilters: ["||alb.reddit.com/rp*^event=Purchase^"],
     read: readReddit,
   },
   {
     id: "microsoft",
-    displayName: "Microsoft Ads",
-    matchPatterns: ["*://bat.bing.com/action/*"],
-    collectionHosts: ["bat.bing.com"],
+    matchPatterns: ["*://bat.bing.com/*", "*://bat.bing.net/*"],
+    collectionHosts: ["bat.bing.com", "bat.bing.net"],
     collectionPathPatterns: [],
-    everywhereFilters: ["||bat.bing.com/action/*ea=purchase"],
+    everywhereFilters: [
+      "||bat.bing.com/action*^ea=purchase^",
+      "||bat.bing.net/action*^ea=purchase^",
+    ],
     read: readMicrosoft,
   },
 ];
-
-/** Thrown when an id names no network, which only a code change can cause. */
-export class UnknownNetworkError extends Error {
-  override readonly name = "UnknownNetworkError";
-}
-
-/** Return a network by its id. */
-export function networkById(networkId: NetworkId): AdNetwork {
-  const network = AD_NETWORKS.find((candidate) => candidate.id === networkId);
-  if (network === undefined) {
-    throw new UnknownNetworkError(`No ad network has the id ${networkId}.`);
-  }
-  return network;
-}
 
 /** Every match pattern of every network, for the `webRequest` listener's filter. */
 export const ALL_MATCH_PATTERNS: readonly string[] = AD_NETWORKS.flatMap(
@@ -149,4 +147,19 @@ export function readAdRequest(request: SeenRequest): AdEvent[] {
     }
   }
   return [];
+}
+
+/**
+ * Return the network whose own script an address is, or undefined. Stopping the script stops every
+ * event it would have sent, so the receipt has to name the network from the script alone.
+ */
+export function networkOfScript(address: string): NetworkId | undefined {
+  const url = safeUrl(address);
+  return url === null
+    ? undefined
+    : AD_NETWORKS.find((network) =>
+        network.collectionHosts.some(
+          (host) => url.hostname === host || url.hostname.endsWith(`.${host}`),
+        ),
+      )?.id;
 }

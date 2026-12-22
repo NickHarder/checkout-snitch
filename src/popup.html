@@ -65,9 +65,14 @@
       p {
         margin: 0.25rem 0;
       }
+      h2,
+      #allow-label {
+        overflow-wrap: anywhere;
+      }
       .note,
       .empty {
         color: var(--muted);
+        overflow-wrap: anywhere;
       }
       .switch-row {
         display: flex;
@@ -149,6 +154,12 @@
       }
       .line {
         display: block;
+        overflow-wrap: anywhere;
+      }
+      .line.part {
+        margin-top: 4px;
+        font-size: 12px;
+        color: var(--muted);
       }
       .line.headline {
         font-weight: 600;

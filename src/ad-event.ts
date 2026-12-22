@@ -16,10 +16,21 @@ export type NetworkId =
   | "microsoft";
 
 /**
- * What kind of shopping moment the event reports, from the most to the least revealing. "visit" is
- * a page view with no shopping detail.
+ * What kind of moment the event reports, from the most to the least revealing. "conversion" is a
+ * goal the shop did not name (it may be an order or a newsletter sign-up); "details" carries only
+ * details about the person; "script" is the network's own script, stopped before it could read the
+ * page; "visit" is a page view with no shopping detail.
  */
-export type ShoppingStep = "purchase" | "payment" | "checkout" | "cart" | "product" | "visit";
+export type ShoppingStep =
+  | "purchase"
+  | "payment"
+  | "checkout"
+  | "cart"
+  | "conversion"
+  | "details"
+  | "script"
+  | "product"
+  | "visit";
 
 /** A detail about the person (not the order) that the event carried. */
 export type PersonalField =
@@ -29,6 +40,7 @@ export type PersonalField =
   | "address"
   | "postcode"
   | "city"
+  | "state"
   | "birthday"
   | "customer-id";
 
@@ -78,11 +90,19 @@ export const STEPS_MOST_REVEALING_FIRST: readonly ShoppingStep[] = [
   "payment",
   "checkout",
   "cart",
+  "conversion",
+  "details",
+  "script",
   "product",
   "visit",
 ];
 
-/** True when a step is part of buying, which is what the badge counts. */
-export function isCheckoutStep(step: ShoppingStep): boolean {
+/** True when a step is part of buying, on whatever page it is reported. */
+export function isBuyingStep(step: ShoppingStep): boolean {
   return step === "purchase" || step === "payment" || step === "checkout" || step === "cart";
+}
+
+/** True when a step says something about buying only because it was reported on a checkout page. */
+export function isBuyingStepAtCheckout(step: ShoppingStep): boolean {
+  return step === "conversion" || step === "details" || step === "script";
 }

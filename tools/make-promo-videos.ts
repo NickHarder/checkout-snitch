@@ -24,7 +24,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { AD_NETWORKS } from "../src/networks.ts";
+import { NETWORK_NAMES } from "../src/network-names.ts";
 import { beatSeconds, type MusicPlan, promoMusicWav } from "./promo-music.ts";
 import { takeShots } from "./promo-shots.ts";
 import {
@@ -321,7 +321,12 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
   <div class="scene" id="networks">
     ${caption("networks-caption", "Eight ad networks. Any shop.")}
     <div class="at centered" style="top:200px;padding:0 100px">
-      ${AD_NETWORKS.map((network, networkIndex) => `<span class="net pop" id="net-${networkIndex}">${network.displayName}</span>`).join("")}
+      ${Object.values(NETWORK_NAMES)
+        .map(
+          (networkName, networkIndex) =>
+            `<span class="net pop" id="net-${networkIndex}">${networkName}</span>`,
+        )
+        .join("")}
     </div>
     <div class="at centered sub pop" id="networks-sub" style="top:${layout.subTop}px">Stopped on checkout and order pages.</div>
   </div>`
@@ -397,7 +402,7 @@ function animationsOf(cut: Cut): StageAnimation[] {
     }
     if (sceneName === "networks") {
       animations.push(shownOnCut("#networks-caption", startSeconds));
-      AD_NETWORKS.forEach((_network, networkIndex) => {
+      Object.keys(NETWORK_NAMES).forEach((_networkId, networkIndex) => {
         animations.push(poppedIn(`#net-${networkIndex}`, at(0.6 + networkIndex * 0.3)));
       });
       animations.push(poppedIn("#networks-sub", at(3.4)));

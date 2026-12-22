@@ -23,7 +23,11 @@ const BUILT_EXTENSION_FOLDER = join(REPOSITORY_ROOT, "dist");
 async function bundleScript(entryFileName: string, builtFileName: string): Promise<void> {
   const bundle = await rolldown({ input: join(SOURCE_FOLDER, entryFileName) });
   try {
-    await bundle.write({ file: join(BUILT_EXTENSION_FOLDER, builtFileName), format: "iife" });
+    await bundle.write({
+      file: join(BUILT_EXTENSION_FOLDER, builtFileName),
+      format: "iife",
+      minify: true,
+    });
   } finally {
     await bundle.close();
   }

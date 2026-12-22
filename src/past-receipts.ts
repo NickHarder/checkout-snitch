@@ -3,8 +3,14 @@
  * Pure: the background worker reads and writes the list; this file builds and prunes it, and the
  * receipts page shows it.
  */
-import { isCheckoutStep } from "./ad-event.ts";
-import { moneyText, type NetworkSummary, networkSummaries, type TabReceipt } from "./receipt.ts";
+import {
+  moneyText,
+  type NetworkSummary,
+  networkSummaries,
+  orderEntries,
+  type ReceiptEntry,
+  type TabReceipt,
+} from "./receipt.ts";
 
 /** Storage key of the list. */
 export const PAST_RECEIPTS_KEY = "pastReceipts";
@@ -25,21 +31,27 @@ export interface PastReceipt {
   readonly networks: readonly NetworkSummary[];
 }
 
-/** Return a past receipt made from a tab's receipt, keeping only what concerns buying. */
+/**
+ * Return a past receipt made from a tab's receipt, keeping only what concerns the order. A request
+ * not yet settled is saved as sent, so a tab closed too soon never leaves a kinder answer than the
+ * truth; settling it saves the receipt again.
+ */
 export function pastReceiptOf(
   receiptId: string,
   receipt: TabReceipt,
   timeMilliseconds: number,
 ): PastReceipt {
-  const checkoutEntries = receipt.entries.filter((entry) => isCheckoutStep(entry.event.step));
-  const purchaseWithValue = checkoutEntries.find(
+  const entries = orderEntries(receipt).map(
+    (entry): ReceiptEntry => (entry.status === "sending" ? { ...entry, status: "sent" } : entry),
+  );
+  const purchaseWithValue = entries.find(
     (entry) => entry.event.step === "purchase" && entry.event.value !== undefined,
   )?.event;
   const base: PastReceipt = {
     id: receiptId,
     site: receipt.site,
     timeMilliseconds,
-    networks: networkSummaries(checkoutEntries),
+    networks: networkSummaries(entries),
   };
   return purchaseWithValue?.value === undefined
     ? base
@@ -62,23 +74,52 @@ export function pastReceiptsFrom(stored: unknown): PastReceipt[] {
   );
 }
 
-/**
- * Return the list with a receipt put in (replacing one with the same id, keeping its first time),
- * newest first, without receipts older than 30 days, at most 50.
- */
+/** Return the list as it may be kept: newest first, none older than 30 days, at most 50. */
+export function keptPastReceipts(
+  pastReceipts: readonly PastReceipt[],
+  nowMilliseconds: number,
+): PastReceipt[] {
+  return pastReceipts
+    .filter(
+      (receipt) => nowMilliseconds - receipt.timeMilliseconds <= PAST_RECEIPT_LIFETIME_MILLISECONDS,
+    )
+    .sort((first, second) => second.timeMilliseconds - first.timeMilliseconds)
+    .slice(0, MOST_PAST_RECEIPTS);
+}
+
+/** Return the list with a new receipt put in, pruned. */
 export function pastReceiptsWith(
   pastReceipts: readonly PastReceipt[],
   receipt: PastReceipt,
   nowMilliseconds: number,
 ): PastReceipt[] {
-  const earlier = pastReceipts.find((candidate) => candidate.id === receipt.id);
-  const placed =
-    earlier === undefined ? receipt : { ...receipt, timeMilliseconds: earlier.timeMilliseconds };
-  return [placed, ...pastReceipts.filter((candidate) => candidate.id !== receipt.id)]
-    .filter(
-      (candidate) =>
-        nowMilliseconds - candidate.timeMilliseconds <= PAST_RECEIPT_LIFETIME_MILLISECONDS,
-    )
-    .sort((first, second) => second.timeMilliseconds - first.timeMilliseconds)
-    .slice(0, MOST_PAST_RECEIPTS);
+  return keptPastReceipts([receipt, ...pastReceipts], nowMilliseconds);
+}
+
+/**
+ * Return the list with a saved receipt brought up to date, keeping its first time. A receipt no
+ * longer in the list was forgotten, and stays forgotten.
+ */
+export function pastReceiptsUpdated(
+  pastReceipts: readonly PastReceipt[],
+  receipt: PastReceipt,
+): PastReceipt[] {
+  return pastReceipts.map((candidate) =>
+    candidate.id === receipt.id
+      ? { ...receipt, timeMilliseconds: candidate.timeMilliseconds }
+      : candidate,
+  );
+}
+
+/** Return the list with forgotten receipts put back beside any saved since, pruned. */
+export function pastReceiptsRestored(
+  pastReceipts: readonly PastReceipt[],
+  forgottenReceipts: readonly PastReceipt[],
+  nowMilliseconds: number,
+): PastReceipt[] {
+  const presentIds = new Set(pastReceipts.map((receipt) => receipt.id));
+  return keptPastReceipts(
+    [...pastReceipts, ...forgottenReceipts.filter((receipt) => !presentIds.has(receipt.id))],
+    nowMilliseconds,
+  );
 }

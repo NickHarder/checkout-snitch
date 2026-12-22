@@ -22,11 +22,25 @@ export interface PopupView {
   readonly switchNote: string;
 }
 
-/** Say what the popup shows. */
+/** Say why there are no cards. */
+function emptyTextFor(site: string, wasOpenBefore: boolean): string {
+  if (site === "") {
+    return "Open a shop's page to see what it tells ad networks.";
+  }
+  return wasOpenBefore
+    ? "Reload this page to see what it tells ad networks."
+    : "Nothing sent to ad networks from this tab.";
+}
+
+/**
+ * Say what the popup shows. `wasOpenBefore` is true for a tab opened before Checkout Snitch was
+ * installed and not reloaded since.
+ */
 export function popupView(
   settings: Settings,
   site: string,
   receipt: TabReceipt | undefined,
+  wasOpenBefore = false,
 ): PopupView {
   const siteIsAllowed = site !== "" && isSiteAllowed(site, settings.allowedSites);
   const entries = receipt !== undefined && receipt.site === site ? receipt.entries : [];
@@ -42,7 +56,7 @@ export function popupView(
     isSiteAllowed: siteIsAllowed,
     tabHeading: site === "" ? "On this page" : `On ${site}`,
     cards: networkSummaries(entries),
-    emptyText: "Nothing sent to ad networks from this tab.",
+    emptyText: emptyTextFor(site, wasOpenBefore),
     switchNote,
   };
 }

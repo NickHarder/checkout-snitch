@@ -1,7 +1,8 @@
 /**
- * Meta's pixel (Facebook and Instagram ads): `facebook.com/tr`, as an image address or a form
- * posted by `sendBeacon`. Event in `ev`, details in `cd[...]`, the person in `ud[...]` (advanced
- * matching, usually SHA-256 hashed).
+ * Meta's pixel (Facebook and Instagram ads): `facebook.com/tr` or its twin
+ * `facebook.com/privacy_sandbox/pixel/register/trigger`, as an image address, a beacon, or a form
+ * posted into a hidden frame. Event in `ev`, details in `cd[...]`, the person in `ud[...]` (set by
+ * the shop) or `udff[...]` (picked up from the page's form), usually SHA-256 hashed.
  */
 import type { AdEvent, OrderItem, PersonalField, SeenRequest, ShoppingStep } from "../ad-event.ts";
 import {
@@ -28,16 +29,21 @@ const STEP_BY_EVENT: Readonly<Record<string, ShoppingStep>> = {
 };
 
 /** Advanced-matching fields, by what they say about the person. */
-const PERSONAL_FIELD_NAMES: ReadonlyArray<readonly [PersonalField, readonly string[]]> = [
-  ["email", ["ud[em]"]],
-  ["phone", ["ud[ph]"]],
-  ["name", ["ud[fn]", "ud[ln]"]],
-  ["birthday", ["ud[db]"]],
-  ["city", ["ud[ct]"]],
-  ["address", ["ud[st]"]],
-  ["postcode", ["ud[zp]"]],
-  ["customer-id", ["ud[external_id]"]],
-];
+const PERSONAL_FIELD_NAMES: ReadonlyArray<readonly [PersonalField, readonly string[]]> = (
+  [
+    ["email", ["em"]],
+    ["phone", ["ph"]],
+    ["name", ["fn", "ln"]],
+    ["birthday", ["db"]],
+    ["city", ["ct"]],
+    ["state", ["st"]],
+    ["postcode", ["zp"]],
+    ["customer-id", ["external_id"]],
+  ] as const
+).map(([field, codes]) => [
+  field,
+  codes.flatMap((code) => [`ud[${code}]`, `udff[${code}]`, `aud[${code}][0][v]`]),
+]);
 
 /** True when an address is Meta's pixel endpoint. */
 export function isMetaPixelAddress(address: string): boolean {
@@ -45,7 +51,7 @@ export function isMetaPixelAddress(address: string): boolean {
   return (
     url !== null &&
     (url.hostname === "facebook.com" || url.hostname.endsWith(".facebook.com")) &&
-    /^\/tr\/?$/.test(url.pathname)
+    /^\/(?:tr|privacy_sandbox\/pixel\/register\/trigger)\/?$/.test(url.pathname)
   );
 }
 

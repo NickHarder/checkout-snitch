@@ -5,7 +5,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { AdEvent } from "../src/ad-event.ts";
-import { pastReceiptOf, pastReceiptsFrom, pastReceiptsWith } from "../src/past-receipts.ts";
+import {
+  keptPastReceipts,
+  pastReceiptOf,
+  pastReceiptsFrom,
+  pastReceiptsRestored,
+  pastReceiptsUpdated,
+  pastReceiptsWith,
+} from "../src/past-receipts.ts";
 import { popupView } from "../src/popup-view.ts";
 import {
   badgeView,
@@ -19,6 +26,8 @@ import {
   type ReceiptEntry,
   receiptWithEntry,
   receiptWithStatus,
+  type SendingPage,
+  statusOfError,
   type TabReceipt,
 } from "../src/receipt.ts";
 import { settingsFrom } from "../src/settings.ts";
@@ -41,7 +50,19 @@ function entry(
   status: DeliveryStatus,
   requestId = `${event.networkId}-${event.step}`,
 ): ReceiptEntry {
-  return { requestId, timeMilliseconds: 1, event, status };
+  return {
+    requestId,
+    timeMilliseconds: 1,
+    event,
+    status,
+    pageNumber: 1,
+    isCheckoutPage: false,
+  };
+}
+
+/** Return the shop's page with this number. */
+function shopPage(pageNumber: number): SendingPage {
+  return { site: "shop.example", documentId: `page-${pageNumber}` };
 }
 
 /** Build a bare event of a network and step. */
@@ -95,6 +116,8 @@ describe("statuses and summaries", () => {
   it("never lets a later report undo a stop", () => {
     const receipt: TabReceipt = {
       site: "shop.example",
+      documentId: "page-1",
+      pageNumber: 1,
       entries: [entry(META_PURCHASE, "sending", "r1")],
     };
     const stopped = receiptWithStatus(receipt, "r1", "stopped");
@@ -102,12 +125,24 @@ describe("statuses and summaries", () => {
   });
 
   it("starts a new receipt when the site changes", () => {
-    const first = receiptWithEntry(undefined, "a.example", entry(META_PURCHASE, "sent"));
+    const first = receiptWithEntry(
+      undefined,
+      { site: "a.example", documentId: "page-1" },
+      entry(META_PURCHASE, "sent"),
+    );
     const withPast: TabReceipt = { ...first, pastReceiptId: "p1" };
     expect(
-      receiptWithEntry(withPast, "a.example", entry(META_PURCHASE, "sent")).pastReceiptId,
+      receiptWithEntry(
+        withPast,
+        { site: "a.example", documentId: "page-1" },
+        entry(META_PURCHASE, "sent"),
+      ).pastReceiptId,
     ).toBe("p1");
-    const second = receiptWithEntry(withPast, "b.example", entry(META_PURCHASE, "sent"));
+    const second = receiptWithEntry(
+      withPast,
+      { site: "b.example", documentId: "page-1" },
+      entry(META_PURCHASE, "sent"),
+    );
     expect(second.entries).toHaveLength(1);
     expect(second.pastReceiptId).toBeUndefined();
   });
@@ -131,6 +166,8 @@ describe("badge and note", () => {
   it("counts networks told about buying, not about browsing", () => {
     const receipt: TabReceipt = {
       site: "shop.example",
+      documentId: "page-1",
+      pageNumber: 1,
       entries: [
         entry(META_PURCHASE, "stopped"),
         entry(bareEvent("tiktok", "checkout"), "sent"),
@@ -140,29 +177,43 @@ describe("badge and note", () => {
     expect(badgeView(receipt)).toEqual({
       text: "2",
       title:
-        "Checkout Snitch: 2 ad networks tried to see your shopping on this tab. 1 stopped, 1 not.",
+        "Checkout Snitch: 2 ad networks tried to see your shopping on this tab. 1 stopped, 1 not stopped.",
     });
     expect(badgeView(undefined).text).toBe("");
-    expect(orderNoteText(receipt)).toBe("Stopped 1 ad network; 1 still saw this order.");
+    expect(orderNoteText(receipt)).toBe("Stopped 1 ad network. 1 still saw this order.");
     expect(hasPurchase(receipt)).toBe(true);
   });
 
   it("says all were stopped, or all were sent", () => {
     const stopped: TabReceipt = {
       site: "s",
+      documentId: "page-1",
+      pageNumber: 1,
       entries: [
         entry(META_PURCHASE, "stopped"),
         entry(bareEvent("google-ads", "purchase"), "stopped"),
       ],
     };
-    expect(orderNoteText(stopped)).toBe("Stopped 2 ad networks from seeing this order.");
-    const sent: TabReceipt = { site: "s", entries: [entry(META_PURCHASE, "sent")] };
-    expect(orderNoteText(sent)).toBe("This order was sent to 1 ad network.");
+    expect(orderNoteText(stopped)).toBe(
+      "Stopped your browser telling 2 ad networks about this order.",
+    );
+    const sent: TabReceipt = {
+      site: "s",
+      documentId: "page-1",
+      pageNumber: 1,
+      entries: [entry(META_PURCHASE, "sent")],
+    };
+    expect(orderNoteText(sent)).toBe("Your browser sent this order to 1 ad network.");
   });
 });
 
 describe("past receipts", () => {
-  const receipt: TabReceipt = { site: "shop.example", entries: [entry(META_PURCHASE, "stopped")] };
+  const receipt: TabReceipt = {
+    site: "shop.example",
+    documentId: "page-1",
+    pageNumber: 1,
+    entries: [entry(META_PURCHASE, "stopped")],
+  };
   const dayMilliseconds = 24 * 60 * 60 * 1000;
 
   it("keeps the total and each network's lines", () => {
@@ -171,12 +222,11 @@ describe("past receipts", () => {
     expect(past.networks[0]?.lines[0]).toBe("Purchase · $41.99");
   });
 
-  it("replaces by id keeping the first time, drops ones older than 30 days, keeps 50", () => {
+  it("updates by id keeping the first time, drops ones older than 30 days, keeps 50", () => {
     const old = pastReceiptOf("old", receipt, 0);
     const first = pastReceiptOf("p1", receipt, 40 * dayMilliseconds);
-    const listed = pastReceiptsWith(
-      [first, old],
-      pastReceiptOf("p1", receipt, 41 * dayMilliseconds),
+    const listed = keptPastReceipts(
+      pastReceiptsUpdated([first, old], pastReceiptOf("p1", receipt, 41 * dayMilliseconds)),
       41 * dayMilliseconds,
     );
     expect(listed.map((past) => [past.id, past.timeMilliseconds])).toEqual([
@@ -199,7 +249,12 @@ describe("past receipts", () => {
 });
 
 describe("the popup's view", () => {
-  const receipt: TabReceipt = { site: "shop.example", entries: [entry(META_PURCHASE, "stopped")] };
+  const receipt: TabReceipt = {
+    site: "shop.example",
+    documentId: "page-1",
+    pageNumber: 1,
+    entries: [entry(META_PURCHASE, "stopped")],
+  };
 
   it("shows this site's cards and says what the switch does", () => {
     const view = popupView(settingsFrom({}), "shop.example", receipt);
@@ -221,6 +276,132 @@ describe("the popup's view", () => {
     );
     expect(popupView(settingsFrom({ stopIsOn: false }), "", undefined).switchNote).toBe(
       "Off: Checkout Snitch only shows what is sent.",
+    );
+  });
+});
+
+describe("one shop, several pages", () => {
+  /** Build a receipt by replaying pages, each a list of events with what happened to them. */
+  function receiptOfPages(
+    pages: ReadonlyArray<ReadonlyArray<[AdEvent, DeliveryStatus]>>,
+  ): TabReceipt {
+    let receipt: TabReceipt | undefined;
+    for (const [pageIndex, pageEvents] of pages.entries()) {
+      for (const [event, status] of pageEvents) {
+        receipt = receiptWithEntry(receipt, shopPage(pageIndex + 1), {
+          ...entry(event, status, `${pageIndex}-${event.networkId}-${event.step}`),
+          isCheckoutPage: pageIndex > 0,
+        });
+      }
+    }
+    return receipt ?? { site: "shop.example", documentId: "page-1", pageNumber: 1, entries: [] };
+  }
+
+  it("says the order was stopped, though the cart before it was sent", () => {
+    const receipt = receiptOfPages([
+      [[bareEvent("meta", "cart"), "sent"]],
+      [[META_PURCHASE, "stopped"]],
+    ]);
+    expect(orderNoteText(receipt)).toBe(
+      "Stopped your browser telling 1 ad network about this order.",
+    );
+    expect(pastReceiptOf("p", receipt, 1).networks[0]?.statusLabel).toBe("Stopped");
+    const [card] = networkSummaries(receipt.entries);
+    expect(card?.statusLabel).toBe("Partly stopped");
+    expect(card?.lines[0]).toBe("Purchase · $41.99");
+    expect(card?.sentLines).toEqual(["Added to cart"]);
+  });
+
+  it("starts a second receipt for a second order, and keeps what led up to it", () => {
+    const first = { ...receiptOfPages([[[META_PURCHASE, "stopped"]]]), pastReceiptId: "p1" };
+    const browsing = receiptWithEntry(first, shopPage(2), entry(bareEvent("meta", "cart"), "sent"));
+    expect(browsing.pastReceiptId).toBe("p1");
+    expect(pastReceiptOf("p1", browsing, 1).networks[0]?.lines).not.toContain("Added to cart");
+    const second = receiptWithEntry(
+      browsing,
+      shopPage(3),
+      entry({ ...META_PURCHASE, orderId: "10433" }, "stopped"),
+    );
+    expect(second.pastReceiptId).toBeUndefined();
+    expect(second.entries.map((kept) => [kept.event.step, kept.event.orderId])).toEqual([
+      ["cart", undefined],
+      ["purchase", "10433"],
+    ]);
+  });
+
+  it("keeps one receipt when the order page is reloaded or a network numbers the order its own way", () => {
+    const first = { ...receiptOfPages([[[META_PURCHASE, "stopped"]]]), pastReceiptId: "p1" };
+    for (const again of [
+      META_PURCHASE,
+      { ...META_PURCHASE, networkId: "tiktok" as const, orderId: "gid-77" },
+      bareEvent("google-ads", "purchase"),
+    ]) {
+      expect(receiptWithEntry(first, shopPage(2), entry(again, "stopped")).pastReceiptId).toBe(
+        "p1",
+      );
+    }
+  });
+
+  it("counts a stopped script and an unnamed conversion only on a checkout page", () => {
+    const events: Array<[AdEvent, DeliveryStatus]> = [
+      [bareEvent("tiktok", "script"), "stopped"],
+      [bareEvent("google-ads", "conversion"), "stopped"],
+    ];
+    expect(badgeView(receiptOfPages([events])).text).toBe("");
+    expect(badgeView(receiptOfPages([[[META_PURCHASE, "stopped"]], events])).text).toBe("3");
+  });
+});
+
+describe("honest answers", () => {
+  it("counts the items of the headline moment only, once, by their quantity", () => {
+    expect(
+      linesOfEvents([
+        { ...bareEvent("meta", "cart"), items: [{ id: "MUG-1", name: "Blue mug" }] },
+        { ...bareEvent("meta", "purchase"), items: [{ id: "MUG-1", quantity: 2 }, { id: "T-2" }] },
+        { ...bareEvent("meta", "purchase"), items: [{ id: "MUG-1" }, { id: "T-2" }] },
+      ]),
+    ).toEqual(["Purchase", "Also: added to cart", "3 items, by product code"]);
+  });
+
+  it("calls a request sent unless it was blocked or could not connect", () => {
+    expect(statusOfError("net::ERR_BLOCKED_BY_CLIENT")).toBe("stopped");
+    expect(statusOfError("net::ERR_NAME_NOT_RESOLVED")).toBe("failed");
+    expect(statusOfError("net::ERR_ABORTED")).toBe("sent");
+    expect(statusOfError("net::ERR_BLOCKED_BY_ORB")).toBe("sent");
+  });
+
+  it("does not say a request that never arrived saw the order", () => {
+    const receipt: TabReceipt = {
+      site: "s",
+      documentId: "page-1",
+      pageNumber: 1,
+      entries: [entry(META_PURCHASE, "stopped"), entry(bareEvent("reddit", "purchase"), "failed")],
+    };
+    expect(orderNoteText(receipt)).toBe(
+      "Stopped your browser telling 1 ad network about this order.",
+    );
+  });
+
+  it("keeps a forgotten receipt forgotten, and undo beside a newer receipt", () => {
+    const receipt: TabReceipt = {
+      site: "s",
+      documentId: "page-1",
+      pageNumber: 1,
+      entries: [entry(META_PURCHASE, "sending")],
+    };
+    const past = pastReceiptOf("p1", receipt, 1);
+    expect(past.networks[0]?.statusLabel).toBe("Sent");
+    expect(pastReceiptsUpdated([], past)).toEqual([]);
+    const newer = pastReceiptOf("p2", receipt, 2);
+    expect(pastReceiptsRestored([newer], [past], 3).map((kept) => kept.id)).toEqual(["p2", "p1"]);
+  });
+
+  it("asks for a reload on a tab opened before the install, and for a shop where there is none", () => {
+    expect(popupView(settingsFrom({}), "shop.example", undefined, true).emptyText).toBe(
+      "Reload this page to see what it tells ad networks.",
+    );
+    expect(popupView(settingsFrom({}), "", undefined).emptyText).toBe(
+      "Open a shop's page to see what it tells ad networks.",
     );
   });
 });

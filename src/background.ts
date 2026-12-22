@@ -4,22 +4,30 @@
  * past receipts, draws the order-page note, and keeps Chrome's stop rules in step with the
  * settings and with which tabs are on a checkout page.
  */
+
+import type { AdEvent, NetworkId } from "./ad-event.ts";
 import { isCheckoutAddress, siteOf } from "./checkout-address.ts";
-import { ALL_MATCH_PATTERNS, readAdRequest } from "./networks.ts";
+import { ALL_MATCH_PATTERNS, networkOfScript, readAdRequest } from "./networks.ts";
 import { drawOrderNote } from "./order-note.ts";
 import {
+  keptPastReceipts,
   PAST_RECEIPTS_KEY,
+  type PastReceipt,
   pastReceiptOf,
   pastReceiptsFrom,
+  pastReceiptsUpdated,
   pastReceiptsWith,
 } from "./past-receipts.ts";
 import {
   badgeView,
   type DeliveryStatus,
   hasPurchase,
+  hasPurchaseOnLastPage,
   orderNoteText,
   receiptWithEntry,
   receiptWithStatus,
+  type SendingPage,
+  statusOfError,
   type TabReceipt,
 } from "./receipt.ts";
 import {
@@ -31,16 +39,16 @@ import {
   settingsFrom,
 } from "./settings.ts";
 import { checkoutTabRules, everywhereRules } from "./stop-rules.ts";
-import { receiptKey } from "./tab-keys.ts";
+import { openedBeforeKey, receiptKey } from "./tab-keys.ts";
 
 /** The family's raspberry, for the badge. */
 const BADGE_COLOUR = "#8e1f57";
 
-/** How long after a purchase the note waits for the other networks' requests, in milliseconds. */
-const ORDER_NOTE_DELAY_MILLISECONDS = 1500;
+/** How long the order-page note waits for more requests before it is drawn or updated, in milliseconds. */
+const ORDER_NOTE_DELAY_MILLISECONDS = 1200;
 
 /** The most body text read from one request, in characters. */
-const MOST_BODY_CHARACTERS = 65_536;
+const MOST_BODY_CHARACTERS = 262_144;
 
 /** Storage work, one change at a time, so two requests never overwrite each other's entries. */
 let storageQueue: Promise<void> = Promise.resolve();
@@ -79,29 +87,58 @@ async function showBadge(tabId: number, receipt: TabReceipt | undefined): Promis
   }
 }
 
-/** Save a tab's purchase to past receipts, creating its id on the first purchase. */
+/** Read the past receipts, the ones past their 30 days left out. */
+async function readPastReceipts(): Promise<PastReceipt[]> {
+  const stored = await chrome.storage.local.get(PAST_RECEIPTS_KEY);
+  return keptPastReceipts(pastReceiptsFrom(stored[PAST_RECEIPTS_KEY]), Date.now());
+}
+
+/** Drop past receipts older than 30 days from storage, writing only when there are some. */
+async function prunePastReceipts(): Promise<void> {
+  const stored = await chrome.storage.local.get(PAST_RECEIPTS_KEY);
+  const storedReceipts = pastReceiptsFrom(stored[PAST_RECEIPTS_KEY]);
+  const kept = keptPastReceipts(storedReceipts, Date.now());
+  if (kept.length < storedReceipts.length) {
+    await chrome.storage.local.set({ [PAST_RECEIPTS_KEY]: kept });
+  }
+}
+
+/** Save a tab's order to past receipts, or bring its saved receipt up to date. */
 async function savePastReceipt(tabId: number, receipt: TabReceipt): Promise<TabReceipt> {
   if (!hasPurchase(receipt)) {
     return receipt;
   }
   const nowMilliseconds = Date.now();
   const receiptId = receipt.pastReceiptId ?? `${tabId}-${nowMilliseconds}`;
-  const stored = await chrome.storage.local.get(PAST_RECEIPTS_KEY);
-  const pastReceipts = pastReceiptsWith(
-    pastReceiptsFrom(stored[PAST_RECEIPTS_KEY]),
-    pastReceiptOf(receiptId, receipt, nowMilliseconds),
-    nowMilliseconds,
-  );
-  await chrome.storage.local.set({ [PAST_RECEIPTS_KEY]: pastReceipts });
-  return receipt.pastReceiptId === undefined ? { ...receipt, pastReceiptId: receiptId } : receipt;
+  const pastReceipt = pastReceiptOf(receiptId, receipt, nowMilliseconds);
+  const pastReceipts = await readPastReceipts();
+  await chrome.storage.local.set({
+    [PAST_RECEIPTS_KEY]:
+      receipt.pastReceiptId === undefined
+        ? pastReceiptsWith(pastReceipts, pastReceipt, nowMilliseconds)
+        : pastReceiptsUpdated(pastReceipts, pastReceipt),
+  });
+  return { ...receipt, pastReceiptId: receiptId };
 }
 
-/** Store a tab's receipt, its badge and its past receipt. */
-async function storeReceipt(tabId: number, receipt: TabReceipt): Promise<TabReceipt> {
-  const savedReceipt = await savePastReceipt(tabId, receipt);
+/** Store a tab's receipt, its badge and, outside incognito, its past receipt. */
+async function storeReceipt(
+  tab: chrome.tabs.Tab,
+  tabId: number,
+  receipt: TabReceipt,
+): Promise<void> {
+  const savedReceipt = tab.incognito ? receipt : await savePastReceipt(tabId, receipt);
   await chrome.storage.session.set({ [receiptKey(tabId)]: savedReceipt });
   await showBadge(tabId, savedReceipt);
-  return savedReceipt;
+}
+
+/** Read a tab, or undefined once it has closed. */
+async function readTab(tabId: number): Promise<chrome.tabs.Tab | undefined> {
+  try {
+    return await chrome.tabs.get(tabId);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Tab-rule changes, one at a time, so two never pick the same new rule id. */
@@ -128,14 +165,26 @@ function setCheckoutTabRule(tabId: number, isStopping: boolean): Promise<void> {
   return change;
 }
 
-/** Decide a tab's stop rule from the address it is going to. */
-async function followTabAddress(tabId: number, address: string): Promise<void> {
+/** True when the settings and an address call for stopping everything on the tab. */
+async function isStopAddress(address: string): Promise<boolean> {
   const settings = await readSettings();
-  const isStopping =
+  return (
     settings.stopIsOn &&
     isCheckoutAddress(address) &&
-    !isSiteAllowed(siteOf(address), settings.allowedSites);
-  await setCheckoutTabRule(tabId, isStopping);
+    !isSiteAllowed(siteOf(address), settings.allowedSites)
+  );
+}
+
+/** Put the stop rules on a tab going to a checkout page. Taking them off waits for the page. */
+async function stopEarly(tabId: number, address: string): Promise<void> {
+  if (await isStopAddress(address)) {
+    await setCheckoutTabRule(tabId, true);
+  }
+}
+
+/** Log a stop rule that could not be set; the everywhere rules still hold. */
+function logRuleError(error: unknown): void {
+  console.error("Checkout Snitch could not set a tab's stop rule:", error);
 }
 
 /** Bring every rule in line with the settings: the everywhere rules, and each open tab's rule. */
@@ -152,22 +201,37 @@ async function syncAllRules(): Promise<void> {
   });
   for (const tab of await chrome.tabs.query({})) {
     if (tab.id !== undefined && tab.url !== undefined) {
-      await followTabAddress(tab.id, tab.url);
+      await setCheckoutTabRule(tab.id, await isStopAddress(tab.url));
     }
   }
+}
+
+/** Tabs whose note is about to be drawn or updated. */
+const tabsAwaitingNote = new Set<number>();
+
+/** Draw or update a tab's order-page note once its requests have had time to settle. */
+function showOrderNoteSoon(tabId: number): void {
+  if (tabsAwaitingNote.has(tabId)) {
+    return;
+  }
+  tabsAwaitingNote.add(tabId);
+  setTimeout(() => {
+    tabsAwaitingNote.delete(tabId);
+    inOrder(() => showOrderNote(tabId));
+  }, ORDER_NOTE_DELAY_MILLISECONDS);
 }
 
 /** Draw or update the order-page note on a tab, if the shopper wants it. */
 async function showOrderNote(tabId: number): Promise<void> {
   const [settings, receipt] = await Promise.all([readSettings(), readReceipt(tabId)]);
-  if (!settings.showOrderNote || receipt === undefined || receipt.pastReceiptId === undefined) {
+  if (!settings.showOrderNote || receipt === undefined || !hasPurchaseOnLastPage(receipt)) {
     return;
   }
   try {
     await chrome.scripting.executeScript({
-      target: { tabId },
+      target: { tabId, documentIds: [receipt.documentId] },
       func: drawOrderNote,
-      args: [orderNoteText(receipt), receipt.pastReceiptId],
+      args: [orderNoteText(receipt), receipt.pastReceiptId ?? ""],
     });
   } catch {
     // The page closed, or is one Chrome keeps extensions out of; the popup still has the receipt.
@@ -200,17 +264,81 @@ function bodyOf(requestBody: chrome.webRequest.OnBeforeRequestDetails["requestBo
   return { bodyText };
 }
 
-/** Return the site a request's page belongs to: its tab's address, else the request's initiator. */
-async function siteOfTab(tabId: number, initiator: string | undefined): Promise<string> {
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    if (tab.url !== undefined && tab.url !== "") {
-      return siteOf(tab.url);
-    }
-  } catch {
-    // The tab is gone; fall back to the request's own initiator.
+/** What a request tells the receipt: which tab and page sent it, and the events it carried. */
+interface SeenEvents {
+  readonly tabId: number;
+  readonly requestId: string;
+  /** The frame that sent it; 0 is the page itself. */
+  readonly frameId: number;
+  /** The document that sent it, when Chrome says. */
+  readonly documentId: string | undefined;
+  readonly events: readonly AdEvent[];
+  readonly status: DeliveryStatus;
+}
+
+/**
+ * Return the page a request belongs to, or undefined when that page is gone and has no receipt.
+ * Asked of Chrome rather than followed through navigation events, which can arrive after the new
+ * page's first requests.
+ */
+async function sendingPage(
+  seen: SeenEvents,
+  receipt: TabReceipt | undefined,
+): Promise<(SendingPage & { isCheckoutPage: boolean }) | undefined> {
+  const openPage = await chrome.webNavigation.getFrame({ tabId: seen.tabId, frameId: 0 });
+  const isFromOpenPage =
+    seen.frameId !== 0 || seen.documentId === undefined || seen.documentId === openPage?.documentId;
+  if (openPage != null && isFromOpenPage) {
+    const site = siteOf(openPage.url);
+    return site === ""
+      ? undefined
+      : {
+          site,
+          documentId: openPage.documentId,
+          isCheckoutPage: isCheckoutAddress(openPage.url),
+        };
   }
-  return siteOf(initiator ?? "");
+  // A last request from the page just left goes on that page's receipt, if it still has one.
+  return receipt !== undefined && receipt.documentId === seen.documentId
+    ? {
+        site: receipt.site,
+        documentId: receipt.documentId,
+        isCheckoutPage: receipt.entries.at(-1)?.isCheckoutPage === true,
+      }
+    : undefined;
+}
+
+/** Write a request's events into its tab's receipt, and act on a purchase. */
+async function recordEvents(seen: SeenEvents): Promise<void> {
+  const { tabId, requestId, status } = seen;
+  const earlierReceipt = await readReceipt(tabId);
+  const [tab, page] = await Promise.all([readTab(tabId), sendingPage(seen, earlierReceipt)]);
+  if (tab === undefined || page === undefined) {
+    return;
+  }
+  const { site, documentId, isCheckoutPage } = page;
+  let receipt = earlierReceipt;
+  for (const event of seen.events) {
+    if (event.step === "script" && !isCheckoutPage) {
+      continue;
+    }
+    receipt = receiptWithEntry(
+      receipt,
+      { site, documentId },
+      { requestId, timeMilliseconds: Date.now(), event, status, isCheckoutPage },
+    );
+  }
+  if (receipt === undefined || receipt === earlierReceipt) {
+    return;
+  }
+  await storeReceipt(tab, tabId, receipt);
+  if (hasPurchaseOnLastPage(receipt)) {
+    const settings = await readSettings();
+    if (settings.stopIsOn && !isSiteAllowed(site, settings.allowedSites)) {
+      await setCheckoutTabRule(tabId, true);
+    }
+    showOrderNoteSoon(tabId);
+  }
 }
 
 chrome.webRequest.onBeforeRequest.addListener(
@@ -223,37 +351,12 @@ chrome.webRequest.onBeforeRequest.addListener(
       method: details.method,
       ...bodyOf(details.requestBody),
     });
-    if (events.length === 0) {
-      return undefined;
+    if (events.length > 0) {
+      const { tabId, requestId, frameId, documentId } = details;
+      inOrder(() =>
+        recordEvents({ tabId, requestId, frameId, documentId, events, status: "sending" }),
+      );
     }
-    const timeMilliseconds = Date.now();
-    inOrder(async () => {
-      const site = await siteOfTab(details.tabId, details.initiator);
-      const earlierReceipt = await readReceipt(details.tabId);
-      const hadPurchase = hasPurchase(earlierReceipt) && earlierReceipt?.site === site;
-      let receipt = earlierReceipt;
-      for (const [eventIndex, event] of events.entries()) {
-        receipt = receiptWithEntry(receipt, site, {
-          requestId: details.requestId,
-          timeMilliseconds: timeMilliseconds + eventIndex,
-          event,
-          status: "sending",
-        });
-      }
-      if (receipt === undefined) {
-        return;
-      }
-      await storeReceipt(details.tabId, receipt);
-      if (!hadPurchase && hasPurchase(receipt)) {
-        const settings = await readSettings();
-        if (settings.stopIsOn && !isSiteAllowed(site, settings.allowedSites)) {
-          await setCheckoutTabRule(details.tabId, true);
-        }
-        setTimeout(() => {
-          void showOrderNote(details.tabId);
-        }, ORDER_NOTE_DELAY_MILLISECONDS);
-      }
-    });
     return undefined;
   },
   { urls: [...ALL_MATCH_PATTERNS] },
@@ -267,10 +370,16 @@ function settle(tabId: number, requestId: string, status: DeliveryStatus): void 
   }
   inOrder(async () => {
     const receipt = await readReceipt(tabId);
-    if (receipt === undefined || !receipt.entries.some((entry) => entry.requestId === requestId)) {
-      return;
+    const isWaiting = receipt?.entries.some(
+      (entry) => entry.requestId === requestId && entry.status === "sending",
+    );
+    const tab = isWaiting === true ? await readTab(tabId) : undefined;
+    if (receipt !== undefined && tab !== undefined) {
+      await storeReceipt(tab, tabId, receiptWithStatus(receipt, requestId, status));
+      if (hasPurchaseOnLastPage(receipt)) {
+        showOrderNoteSoon(tabId);
+      }
     }
-    await storeReceipt(tabId, receiptWithStatus(receipt, requestId, status));
   });
 }
 
@@ -281,29 +390,61 @@ chrome.webRequest.onCompleted.addListener(
   { urls: [...ALL_MATCH_PATTERNS] },
 );
 
-chrome.webRequest.onErrorOccurred.addListener(
+chrome.webRequest.onBeforeRedirect.addListener(
   (details) => {
-    settle(
-      details.tabId,
-      details.requestId,
-      details.error === "net::ERR_BLOCKED_BY_CLIENT" ? "stopped" : "failed",
-    );
+    // Chrome's own step from http to https is a redirect too, but nothing has been sent yet.
+    if (!details.statusLine.includes("Internal Redirect")) {
+      settle(details.tabId, details.requestId, "sent");
+    }
   },
   { urls: [...ALL_MATCH_PATTERNS] },
 );
 
+/** The event a network's own script stands for when it was stopped before it could send any. */
+function stoppedScriptEvent(networkId: NetworkId): AdEvent {
+  return { networkId, eventName: "script", step: "script", items: [], personalFields: [] };
+}
+
+chrome.webRequest.onErrorOccurred.addListener(
+  (details) => {
+    const { tabId, requestId, frameId, documentId, url } = details;
+    const status = statusOfError(details.error);
+    settle(tabId, requestId, status);
+    const isScript = details.type === "script" || /\.js(?:$|\?)/.test(url);
+    const networkId = isScript && status === "stopped" ? networkOfScript(url) : undefined;
+    if (
+      tabId >= 0 &&
+      networkId !== undefined &&
+      readAdRequest({ url, method: "GET" }).length === 0
+    ) {
+      const events = [stoppedScriptEvent(networkId)];
+      inOrder(() => recordEvents({ tabId, requestId, frameId, documentId, events, status }));
+    }
+  },
+  { urls: [...ALL_MATCH_PATTERNS] },
+);
+
+/** Tabs on their way to another page, whose stop rules are the next page's to decide. */
+const leavingTabs = new Set<number>();
+
 chrome.webNavigation.onBeforeNavigate.addListener((details) => {
   // Not queued behind receipt work: the rule has to be in place before the page sends anything.
+  // The page being left keeps its rule until the next one has loaded, for its last requests.
   if (details.frameId === 0) {
-    followTabAddress(details.tabId, details.url).catch((error: unknown) => {
-      console.error("Checkout Snitch could not set a tab's stop rule:", error);
-    });
+    leavingTabs.add(details.tabId);
+    stopEarly(details.tabId, details.url).catch(logRuleError);
+  }
+});
+
+chrome.webNavigation.onErrorOccurred.addListener((details) => {
+  if (details.frameId === 0) {
+    leavingTabs.delete(details.tabId);
   }
 });
 
 chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
   if (details.frameId === 0) {
-    inOrder(() => followTabAddress(details.tabId, details.url));
+    stopEarly(details.tabId, details.url).catch(logRuleError);
   }
 });
 
@@ -311,20 +452,53 @@ chrome.webNavigation.onCommitted.addListener((details) => {
   if (details.frameId !== 0) {
     return;
   }
+  const { tabId, url } = details;
+  leavingTabs.delete(tabId);
+  // The address asked for may have led elsewhere: a cart that redirects to its checkout.
+  stopEarly(tabId, url).catch(logRuleError);
   inOrder(async () => {
-    const receipt = await readReceipt(details.tabId);
-    if (receipt !== undefined && receipt.site !== siteOf(details.url)) {
-      await chrome.storage.session.remove(receiptKey(details.tabId));
-      await showBadge(details.tabId, undefined);
+    const receipt = await readReceipt(tabId);
+    await chrome.storage.session.remove(openedBeforeKey(tabId));
+    if (receipt === undefined) {
       return;
     }
-    await showBadge(details.tabId, receipt);
+    if (receipt.site === siteOf(url)) {
+      // Chrome clears a tab's badge as its page changes.
+      await showBadge(tabId, receipt);
+    } else {
+      await chrome.storage.session.remove(receiptKey(tabId));
+      await showBadge(tabId, undefined);
+    }
+  });
+  inOrder(async () => {
+    const settings = await readSettings();
+    if (isSiteAllowed(siteOf(url), settings.allowedSites)) {
+      await setCheckoutTabRule(tabId, false);
+    }
+  });
+});
+
+chrome.webNavigation.onDOMContentLoaded.addListener((details) => {
+  if (details.frameId !== 0) {
+    return;
+  }
+  const { tabId, documentId } = details;
+  inOrder(async () => {
+    // Read the address again: a page may have moved to its checkout without loading a new page.
+    const address = (await readTab(tabId))?.url ?? details.url;
+    const receipt = await readReceipt(tabId);
+    const isOrderPage = receipt?.documentId === documentId && hasPurchaseOnLastPage(receipt);
+    const isStillNeeded = isOrderPage || (await isStopAddress(address));
+    if (!isStillNeeded && !leavingTabs.has(tabId)) {
+      await setCheckoutTabRule(tabId, false);
+    }
   });
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  leavingTabs.delete(tabId);
   inOrder(async () => {
-    await chrome.storage.session.remove(receiptKey(tabId));
+    await chrome.storage.session.remove([receiptKey(tabId), openedBeforeKey(tabId)]);
     await setCheckoutTabRule(tabId, false);
   });
 });
@@ -341,6 +515,19 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   }
 });
 
+/**
+ * Mark the tabs open before the extension was installed: what they sent was not seen, so the popup
+ * asks for a reload in place of saying that nothing was sent.
+ */
+async function markTabsOpenedBefore(): Promise<void> {
+  const tabs = await chrome.tabs.query({});
+  await chrome.storage.session.set(
+    Object.fromEntries(
+      tabs.flatMap((tab) => (tab.id === undefined ? [] : [[openedBeforeKey(tab.id), true]])),
+    ),
+  );
+}
+
 chrome.runtime.onMessage.addListener((message: unknown, sender) => {
   const request = message as { kind?: unknown; receiptId?: unknown };
   if (
@@ -356,12 +543,14 @@ chrome.runtime.onMessage.addListener((message: unknown, sender) => {
   return undefined;
 });
 
+inOrder(prunePastReceipts);
 void chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOUR });
 void chrome.action.setBadgeTextColor({ color: "#ffffff" });
 
 chrome.runtime.onInstalled.addListener((details) => {
   inOrder(syncAllRules);
   if (details.reason === "install") {
+    inOrder(markTabsOpenedBefore);
     void chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") });
   }
 });

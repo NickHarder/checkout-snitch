@@ -1,8 +1,9 @@
 /**
- * Google: Ads conversions (`googleadservices.com/pagead/conversion/`, `google.com/pagead/1p-conversion/`,
- * remarketing at `googleads.g.doubleclick.net/pagead/viewthroughconversion/`) and Analytics 4
- * (`google-analytics.com/g/collect`), whose body can hold several events, one per line, that
- * share the address's fields.
+ * Google: Ads conversions (`/pagead/conversion/` and `/ccm/conversion/` on `googleadservices.com`,
+ * `/pagead/1p-conversion/` and `/measurement/` on `google.com`), Ads events (`google.com/ccm/collect`),
+ * the person's details on their own (`/form-data/`), remarketing (`googleads.g.doubleclick.net`),
+ * and Analytics 4 (`/g/collect`), whose body can hold several events, one per line, that share the
+ * address's fields.
  */
 import type {
   AdEvent,
@@ -15,14 +16,16 @@ import {
   currencyFrom,
   distinctItems,
   fieldsOfQuery,
-  isSha256Hex,
+  isScrambled,
+  itemsFromIds,
   numberFrom,
+  requestFields,
   safeUrl,
   textFrom,
 } from "./fields.ts";
 
-/** Analytics 4's recommended shopping events, by step; other events are not shopping. */
-const ANALYTICS_STEP_BY_EVENT: Readonly<Record<string, ShoppingStep>> = {
+/** Google's recommended shopping events, by step; other events are not shopping. */
+const STEP_BY_EVENT: Readonly<Record<string, ShoppingStep>> = {
   purchase: "purchase",
   add_payment_info: "payment",
   begin_checkout: "checkout",
@@ -42,32 +45,44 @@ const REMARKETING_STEP_BY_PAGE_TYPE: Readonly<Record<string, ShoppingStep>> = {
   offerdetail: "product",
 };
 
-/** The short codes Google's user-provided data uses, by the personal field they carry. */
+/** The short codes Google's user-provided data uses (`pn`, `fn0`), by the personal field they carry. */
 const USER_DATA_CODES: Readonly<Record<string, PersonalFieldSent["field"]>> = {
   em: "email",
+  pn: "phone",
   ph: "phone",
   fn: "name",
   ln: "name",
   sa: "address",
   pc: "postcode",
   ct: "city",
+  rg: "state",
 };
 
-/** True when an address is a Google Ads conversion or remarketing ping. */
-export function isGoogleAdsAddress(address: string): boolean {
+/** What a Google Ads address collects: a conversion, a named event, the person's details, a visit. */
+type GoogleAdsAddressKind = "conversion" | "event" | "details" | "remarketing";
+
+/** Return what a Google Ads address collects, or undefined when it is not one that is read. */
+export function googleAdsAddressKind(address: string): GoogleAdsAddressKind | undefined {
   const url = safeUrl(address);
   if (url === null) {
-    return false;
+    return undefined;
   }
-  return (
-    (url.hostname === "www.googleadservices.com" || url.hostname === "googleadservices.com"
-      ? url.pathname.startsWith("/pagead/conversion/")
-      : false) ||
-    ((url.hostname === "www.google.com" || url.hostname === "google.com") &&
-      url.pathname.startsWith("/pagead/1p-conversion/")) ||
-    (url.hostname === "googleads.g.doubleclick.net" &&
-      url.pathname.startsWith("/pagead/viewthroughconversion/"))
-  );
+  const { hostname, pathname } = url;
+  if (hostname === "googleads.g.doubleclick.net") {
+    return pathname.startsWith("/pagead/viewthroughconversion/") ? "remarketing" : undefined;
+  }
+  if (!/^(?:www\.)?(?:google|googleadservices)\.com$/.test(hostname)) {
+    return undefined;
+  }
+  if (/^\/(?:pagead|ccm)\/form-data(?:\/|$)/.test(pathname)) {
+    return "details";
+  }
+  if (pathname === "/ccm/collect") {
+    return "event";
+  }
+  return /^\/(?:(?:pagead|ccm|measurement)\/(?:1p-)?conversion)(?:\/|$)/.test(pathname)
+    ? "conversion"
+    : undefined;
 }
 
 /** True when an address is Google Analytics 4's collection endpoint. */
@@ -75,13 +90,15 @@ export function isGoogleAnalyticsAddress(address: string): boolean {
   const url = safeUrl(address);
   return (
     url !== null &&
-    (url.hostname.endsWith("google-analytics.com") || url.hostname === "analytics.google.com") &&
-    url.pathname === "/g/collect"
+    (/(?:^|\.)google-analytics\.com$/.test(url.hostname) ||
+      url.hostname === "analytics.google.com" ||
+      url.hostname === "www.google.com") &&
+    /^\/g\/(?:s\/)?collect$/.test(url.pathname)
   );
 }
 
 /**
- * Read Google's user-provided data, `tv.1~em.<hash>~ph.<hash>`, into the personal fields it holds.
+ * Read Google's user-provided data, `tv.1~em.<hash>~pn.<hash>`, into the personal fields it holds.
  * One field counts once.
  */
 export function userDataFields(userDataText: string | undefined): PersonalFieldSent[] {
@@ -91,11 +108,12 @@ export function userDataFields(userDataText: string | undefined): PersonalFieldS
   const found = new Map<PersonalFieldSent["field"], PersonalFieldSent>();
   for (const part of userDataText.split("~")) {
     const separatorIndex = part.indexOf(".");
-    const code = part.slice(0, separatorIndex);
+    const code = part.slice(0, Math.max(0, separatorIndex)).replace(/\d+$/, "");
     const sentText = part.slice(separatorIndex + 1);
     const field = USER_DATA_CODES[code];
-    if (separatorIndex > 0 && field !== undefined && sentText !== "" && !found.has(field)) {
-      found.set(field, { field, isHashed: isSha256Hex(sentText) });
+    if (field !== undefined && sentText !== "" && !found.has(field)) {
+      // "e1." marks a value Google's tag encrypted, which is scrambled too.
+      found.set(field, { field, isHashed: isScrambled(sentText) || sentText.startsWith("e1.") });
     }
   }
   return [...found.values()];
@@ -113,37 +131,70 @@ function remarketingData(dataText: string | undefined): Map<string, string> {
   return data;
 }
 
-/** Read one Google Ads conversion or remarketing ping. */
-export function readGoogleAds(request: SeenRequest): AdEvent[] {
-  if (!isGoogleAdsAddress(request.url)) {
-    return [];
-  }
-  const url = new URL(request.url);
-  const fields = fieldsOfQuery(url.search);
-  const isRemarketing = url.pathname.startsWith("/pagead/viewthroughconversion/");
+/** Read a remarketing ping: the kind of page, and the products on it. */
+function remarketingEvent(fields: ReadonlyMap<string, string>): AdEvent {
   const data = remarketingData(fields.get("data"));
   const pageType = (data.get("ecomm_pagetype") ?? data.get("event") ?? "").toLowerCase();
-  const step: ShoppingStep = isRemarketing
-    ? (REMARKETING_STEP_BY_PAGE_TYPE[pageType] ?? "visit")
-    : "purchase";
-  const productIds = (data.get("ecomm_prodid") ?? "")
-    .split(",")
-    .map((productId) => productId.trim())
-    .filter((productId) => productId !== "");
-  return [
-    {
-      networkId: "google-ads",
-      eventName: isRemarketing
-        ? `Remarketing${pageType === "" ? "" : `: ${pageType}`}`
-        : "Conversion",
-      step,
-      value: numberFrom(fields.get("value")) ?? numberFrom(data.get("ecomm_totalvalue")),
-      currency: currencyFrom(fields.get("currency_code")),
-      items: productIds.map((productId): OrderItem => ({ id: productId })),
-      orderId: textFrom(fields.get("oid")) ?? textFrom(fields.get("transaction_id")),
-      personalFields: userDataFields(fields.get("em")),
-    },
-  ];
+  return {
+    networkId: "google-ads",
+    eventName: `Remarketing${pageType === "" ? "" : `: ${pageType}`}`,
+    step: REMARKETING_STEP_BY_PAGE_TYPE[pageType] ?? STEP_BY_EVENT[pageType] ?? "visit",
+    value: numberFrom(fields.get("value")) ?? numberFrom(data.get("ecomm_totalvalue")),
+    currency: currencyFrom(fields.get("currency_code")),
+    items: itemsFromIds(data.get("ecomm_prodid")),
+    personalFields: userDataFields(fields.get("em")),
+  };
+}
+
+/**
+ * Read a conversion ping. Shops count sign-ups and calls as conversions too, so it is a purchase
+ * only when it says so: a purchase event, a purchase tag, or an order number.
+ */
+function conversionEvent(fields: ReadonlyMap<string, string>): AdEvent {
+  const eventName = textFrom(fields.get("en")) ?? "Conversion";
+  const orderId = textFrom(fields.get("oid")) ?? textFrom(fields.get("transaction_id"));
+  const saysPurchase = orderId !== undefined || fields.get("bttype") === "purchase";
+  return {
+    networkId: "google-ads",
+    eventName,
+    step: STEP_BY_EVENT[eventName] ?? (saysPurchase ? "purchase" : "conversion"),
+    value: numberFrom(fields.get("value")) ?? numberFrom(fields.get("epn.value")),
+    currency: currencyFrom(fields.get("currency_code") ?? fields.get("cu")),
+    items: [],
+    orderId,
+    personalFields: userDataFields(fields.get("em")),
+  };
+}
+
+/** Read one Google Ads request. */
+export function readGoogleAds(request: SeenRequest): AdEvent[] {
+  const kind = googleAdsAddressKind(request.url);
+  if (kind === undefined) {
+    return [];
+  }
+  const fields = requestFields(request);
+  if (kind === "remarketing") {
+    return [remarketingEvent(fields)];
+  }
+  if (kind === "conversion") {
+    return [conversionEvent(fields)];
+  }
+  if (kind === "event") {
+    const event = shoppingEventFrom("google-ads", fields);
+    return event === null ? [] : [event];
+  }
+  const personalFields = userDataFields(fields.get("em"));
+  return personalFields.length === 0
+    ? []
+    : [
+        {
+          networkId: "google-ads",
+          eventName: "form-data",
+          step: "details",
+          items: [],
+          personalFields,
+        },
+      ];
 }
 
 /** Read Analytics 4's item list, `pr1=id123~nmBlue mug~pr20.00~qt1`, `pr2=...`. */
@@ -166,15 +217,18 @@ function analyticsItems(fields: ReadonlyMap<string, string>): OrderItem[] {
   return distinctItems(items);
 }
 
-/** Read one Analytics 4 event from its fields, or null when it is not a shopping event. */
-function analyticsEventFrom(fields: ReadonlyMap<string, string>): AdEvent | null {
+/** Read one named event from its fields, or null when it is not a shopping event. */
+function shoppingEventFrom(
+  networkId: "google-ads" | "google-analytics",
+  fields: ReadonlyMap<string, string>,
+): AdEvent | null {
   const eventName = textFrom(fields.get("en"));
-  const step = eventName === undefined ? undefined : ANALYTICS_STEP_BY_EVENT[eventName];
+  const step = eventName === undefined ? undefined : STEP_BY_EVENT[eventName];
   if (eventName === undefined || step === undefined) {
     return null;
   }
   return {
-    networkId: "google-analytics",
+    networkId,
     eventName,
     step,
     value: numberFrom(fields.get("epn.value")) ?? numberFrom(fields.get("ep.value")),
@@ -200,6 +254,6 @@ export function readGoogleAnalytics(request: SeenRequest): AdEvent[] {
       ? [sharedFields]
       : bodyLines.map((line) => new Map([...sharedFields, ...fieldsOfQuery(line)]));
   return eventFieldLists
-    .map((eventFields) => analyticsEventFrom(eventFields))
+    .map((eventFields) => shoppingEventFrom("google-analytics", eventFields))
     .filter((event): event is AdEvent => event !== null);
 }

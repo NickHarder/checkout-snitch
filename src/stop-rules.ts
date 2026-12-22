@@ -2,18 +2,10 @@
  * Chrome's blocking rules (`declarativeNetRequest`), built from the networks list. Two kinds:
  * rules that stop shopping events whose details sit in the address, on every page (dynamic rules,
  * ids from 1); and two rules per checkout tab that stop every request to every network from that
- * tab (session rules). Allowed sites are left out of both.
+ * tab (session rules). Allowed sites are left out of both. No rule names resource types, so Chrome
+ * applies each to everything but the page itself: networks also post events into hidden frames.
  */
 import { AD_NETWORKS } from "./networks.ts";
-
-/** The resource types a pixel request can be: everything but a page or frame itself. */
-const PIXEL_RESOURCE_TYPES: chrome.declarativeNetRequest.ResourceType[] = [
-  "image" as chrome.declarativeNetRequest.ResourceType,
-  "ping" as chrome.declarativeNetRequest.ResourceType,
-  "xmlhttprequest" as chrome.declarativeNetRequest.ResourceType,
-  "script" as chrome.declarativeNetRequest.ResourceType,
-  "other" as chrome.declarativeNetRequest.ResourceType,
-];
 
 /** The block action. */
 const BLOCK_ACTION: chrome.declarativeNetRequest.RuleAction = {
@@ -36,7 +28,6 @@ export function everywhereRules(
     condition: {
       urlFilter,
       isUrlFilterCaseSensitive: false,
-      resourceTypes: PIXEL_RESOURCE_TYPES,
       ...(allowedSites.length > 0 ? { excludedInitiatorDomains: [...allowedSites] } : {}),
     },
   }));
@@ -72,7 +63,6 @@ export function checkoutTabRules(
       action: BLOCK_ACTION,
       condition: {
         requestDomains: [...COLLECTION_HOSTS],
-        resourceTypes: PIXEL_RESOURCE_TYPES,
         tabIds: [tabId],
       },
     },
@@ -83,7 +73,6 @@ export function checkoutTabRules(
       condition: {
         regexFilter: COLLECTION_PATH_REGEX,
         isUrlFilterCaseSensitive: true,
-        resourceTypes: PIXEL_RESOURCE_TYPES,
         tabIds: [tabId],
       },
     },

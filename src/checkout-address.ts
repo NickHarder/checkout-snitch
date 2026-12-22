@@ -7,9 +7,11 @@
  */
 import { safeUrl } from "./readers/fields.ts";
 
-/** Path words that mark a checkout, payment or confirmation page, matched as whole path parts. */
+/**
+ * Path words that mark a checkout, payment or confirmation page, matched as whole path parts with
+ * underscores read as hyphens. The shop platforms' translated pages follow the English ones.
+ */
 const CHECKOUT_PATH_WORDS: readonly string[] = [
-  "checkout",
   "checkouts",
   "payment",
   "payments",
@@ -18,11 +20,14 @@ const CHECKOUT_PATH_WORDS: readonly string[] = [
   "order-confirmation",
   "orderconfirmation",
   "order-confirmed",
-  "confirmation",
+  "order-complete",
+  "ordercomplete",
+  "order-success",
+  "order-summary",
   "order-received",
+  "confirmation",
   "thank-you",
   "thankyou",
-  "thank_you",
   "thanks",
   "success",
   "place-order",
@@ -30,7 +35,31 @@ const CHECKOUT_PATH_WORDS: readonly string[] = [
   "review-order",
   "purchase",
   "buy",
+  // German, French, Spanish, Italian, Dutch, Portuguese, Polish.
+  "kasse",
+  "zahlung",
+  "bestellung",
+  "danke",
+  "commande",
+  "paiement",
+  "merci",
+  "finalizar-compra",
+  "pago",
+  "pedido",
+  "gracias",
+  "cassa",
+  "pagamento",
+  "ordine",
+  "grazie",
+  "afrekenen",
+  "bestelling",
+  "bedankt",
+  "obrigado",
+  "zamowienie",
 ];
+
+/** Query fields that hold the page's path on shops that route by query (OpenCart, PrestaShop). */
+const ROUTE_FIELD_NAMES: readonly string[] = ["route", "controller"];
 
 /** Host names that start with one of these are a shop's checkout (checkout.shop.com, pay.shop.com). */
 const CHECKOUT_HOST_PREFIXES: readonly string[] = [
@@ -42,10 +71,11 @@ const CHECKOUT_HOST_PREFIXES: readonly string[] = [
   "payments.",
 ];
 
-/** Return the lower-cased parts of a path, `/Checkout/Step-2` giving `checkout`, `step-2`. */
+/** Return the lower-cased parts of a path, `/Checkout/Step_2` giving `checkout`, `step-2`. */
 function pathParts(pathname: string): string[] {
   return pathname
     .toLowerCase()
+    .replaceAll("_", "-")
     .split("/")
     .filter((part) => part !== "");
 }
@@ -60,11 +90,15 @@ export function isCheckoutAddress(address: string): boolean {
   if (CHECKOUT_HOST_PREFIXES.some((prefix) => hostname.startsWith(prefix))) {
     return true;
   }
-  const parts = pathParts(url.pathname);
-  const hasCheckoutWord = parts.some((part) =>
-    CHECKOUT_PATH_WORDS.some(
-      (word) => part === word || part.startsWith(`${word}.`) || part.startsWith(`${word}-`),
-    ),
+  const routes = ROUTE_FIELD_NAMES.map((fieldName) => url.searchParams.get(fieldName) ?? "");
+  const parts = pathParts([url.pathname, ...routes].join("/"));
+  // "checkout" also ends a part: one-page-checkout, onestepcheckout, guest-checkout.
+  const hasCheckoutWord = parts.some(
+    (part) =>
+      /checkout(?:$|[.-])/.test(part) ||
+      CHECKOUT_PATH_WORDS.some(
+        (word) => part === word || part.startsWith(`${word}.`) || part.startsWith(`${word}-`),
+      ),
   );
   const isOrderPage = parts.some(
     (part, index) => (part === "order" || part === "orders") && parts[index + 1] !== undefined,
@@ -72,8 +106,10 @@ export function isCheckoutAddress(address: string): boolean {
   return hasCheckoutWord || isOrderPage;
 }
 
-/** Return the site an address belongs to, without a leading `www.`, or "" for none. */
+/** Return the website an address belongs to, without a leading `www.`, or "" when it is not one. */
 export function siteOf(address: string): string {
-  const hostname = safeUrl(address)?.hostname.toLowerCase() ?? "";
+  const url = safeUrl(address);
+  const isWebsite = url?.protocol === "https:" || url?.protocol === "http:";
+  const hostname = isWebsite ? url.hostname.toLowerCase() : "";
   return hostname.startsWith("www.") ? hostname.slice(4) : hostname;
 }
