@@ -13,11 +13,11 @@ summary, then the closing line. The owner approves the words and submits.
 | Screenshots (1280x800) | `store/images/screenshot-1-effect.png` (the order page with the note), `screenshot-2-before-after.png` (stopping off and on), `screenshot-3-popup.png` (the four network cards), `screenshot-4-control.png` (one past receipt, unfolded), `screenshot-5-privacy.png` (four facts) |
 | Small promo tile (440x280) | `store/images/promo-tile-440x280.png` |
 | Marquee promo tile (1400x560) | `store/images/marquee-tile-1400x560.png` |
-| Promo video | `store/promo-trailer.mp4` (30 seconds, 1920x1080, music), uploaded to YouTube by the owner. `store/promo-video.mp4` (15 seconds, 1280x720) for X and LinkedIn, `store/promo-short.mp4` (15 seconds, 1080x1920) for Shorts, Reels and TikTok |
+| Promo video | `store/promo-trailer.mp4` (30 seconds, 1920x1080, music: one mug, what the shop tells Facebook about it, the cut, the note), uploaded to YouTube by the owner. `store/promo-video.mp4` (15 seconds, 1280x720) for X and LinkedIn, `store/promo-short.mp4` (15 seconds, 1080x1920) for Shorts, Reels and TikTok |
 | Support URL | https://nickharder.github.io/plot-armor-site/support.html#checkout-snitch |
 | Privacy policy | https://nickharder.github.io/plot-armor-site/checkout-snitch/privacy.html, a copy of `src/privacy.html` |
 
-Every page shown is the made-up shop in `store/demo-order.html`: no real shop's name or look, and
+Every page shown is the made-up shop in `store/demo-order.html` and, for the trailer's note, `store/demo-mug-order.html`: no real shop's name or look, and
 no network's logo; the networks are named in plain text, to say what it covers.
 
 ## Description
