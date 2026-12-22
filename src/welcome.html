@@ -13,31 +13,44 @@
         <h1>Checkout Snitch is on</h1>
       </header>
       <p class="lead">
-        Most shops tell Meta, TikTok and Google what you bought, for how much, and often a scrambled
-        copy of your email. Checkout Snitch shows you that receipt and stops your browser sending it.
+        Buy a mug, and the shop's page often tells ad networks. Checkout Snitch shows you what it
+        said, and stops your browser sending it.
       </p>
 
-      <h2>What you see</h2>
+      <h2>See one</h2>
+      <p>An example, from a made-up shop. Click the toolbar icon on any shop to see its own.</p>
+      <ul class="receipt">
+        <li>
+          <span class="network">Meta <span class="stopped">✓ Stopped</span></span>
+          Purchase · $41.99<br />2 items: Blue mug, Tea towel<br /><strong>Your email, scrambled</strong>
+        </li>
+        <li>
+          <span class="network">Google Ads <span class="stopped">✓ Stopped</span></span>
+          Purchase · $41.99<br />Order number 10432
+        </li>
+      </ul>
+
+      <h2>Try it</h2>
       <p>
-        The number on the toolbar icon is how many ad networks this tab tried to tell about your
-        shopping. Click it for the receipt, network by network:
-        <strong>“Purchase · $41.99. 2 items: Blue mug, Tea towel. Your email, scrambled.”</strong>
+        Pin the icon first: click the puzzle piece in Chrome's toolbar, then the pin. Then open a shop
+        and start a checkout. The number on the icon is how many ad networks the page tried to tell.
       </p>
       <p>
-        After you buy something, a small note in the page's corner says how many networks were
-        stopped. Past receipts keeps the last 30 days.
+        After you buy something, a small note in the page's corner says how many were stopped. Past
+        receipts keeps the last 30 days.
       </p>
 
       <h2>What it stops</h2>
       <p>
-        On checkout, payment and order-confirmation pages, every request to Meta, TikTok, Google
-        Ads, Google Analytics, Pinterest, Snapchat, Reddit and Microsoft Ads. On other pages, only
-        the purchase and checkout events that carry their details in the address. Your order goes
-        through as normal.
+        On checkout, payment and order pages: every request to Meta, TikTok, Google Ads, Google
+        Analytics, Pinterest, Snapchat, Reddit and Microsoft Ads.
       </p>
       <p>
-        If a shop's checkout ever gets stuck, open the popup and switch on
-        <strong>Allow this site to send</strong>.
+        On other pages: purchase, checkout and conversion events that name themselves in the address
+        they are sent to. Your order goes through as normal.
+      </p>
+      <p>
+        Checkout stuck? Open the popup, switch on <strong>Allow shop.example to send</strong>, and reload.
       </p>
 
       <h2>What it can't see</h2>

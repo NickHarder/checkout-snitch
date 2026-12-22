@@ -17,7 +17,7 @@
     --muted: #a9adb8;
     --hairline: #2a3142;
     --accent: #f6a6c9;
-    --card: #1c2334;
+    --card: #1d2536;
     --button: #f6a6c9;
     --on-button: #141a28;
   }
@@ -67,6 +67,34 @@ strong {
 }
 a {
   color: var(--accent);
+}
+.receipt {
+  list-style: none;
+  margin: 1rem 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.75rem;
+}
+.receipt li {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.9rem;
+}
+.receipt .network {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 700;
+}
+.receipt .stopped {
+  padding: 0 0.6rem;
+  border-radius: 999px;
+  background: var(--button);
+  color: var(--on-button);
+  font-size: 0.85rem;
+  font-weight: 600;
 }
 kbd {
   font: inherit;
