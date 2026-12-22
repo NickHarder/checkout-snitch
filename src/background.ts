@@ -150,21 +150,31 @@ async function readTab(tabId: number): Promise<chrome.tabs.Tab | undefined> {
   }
 }
 
+/**
+ * Tabs on their way to another page, whose stop rules are the next page's to decide, by how many
+ * navigations are under way: a second click starts one before the first is given up.
+ */
+const leavingTabs = new Map<number, number>();
+
 /** Tab-rule changes, one at a time, so two never pick the same new rule id. */
 let ruleQueue: Promise<void> = Promise.resolve();
 
 /**
- * Set what a tab's rules do. With `keepsStop`, a tab whose requests are being stopped goes on
- * stopping them rather than having no rule: its last page may still be sending.
+ * Set what a tab's rules do. A tab whose requests are being stopped goes on stopping them rather
+ * than take a rule in `stopOutlasts`: its last page may still be sending.
  */
-function setTabRule(tabId: number, wantedRule: TabRule, keepsStop = false): Promise<void> {
+function setTabRule(
+  tabId: number,
+  wantedRule: TabRule,
+  stopOutlasts: readonly TabRule[] = [],
+): Promise<void> {
   const change = ruleQueue.then(async () => {
     const sessionRules = await chrome.declarativeNetRequest.getSessionRules();
     const tabRules = sessionRules.filter((rule) => rule.condition.tabIds?.includes(tabId) === true);
     const presentRule = tabRuleOf(tabRules);
     if (
       presentRule === wantedRule ||
-      (keepsStop && presentRule === "stop" && wantedRule === "none")
+      (presentRule === "stop" && stopOutlasts.includes(wantedRule))
     ) {
       return;
     }
@@ -195,16 +205,17 @@ async function tabRuleFor(address: string): Promise<TabRule> {
   return isCheckoutAddress(address) ? "stop" : "none";
 }
 
-/** Put the stop rules on a tab going to a checkout page, before that page can send anything. */
-async function stopEarly(tabId: number, address: string): Promise<void> {
-  if ((await tabRuleFor(address)) === "stop") {
-    await setTabRule(tabId, "stop");
+/** Ready a tab for the page it is going to, before that page can send anything. */
+async function prepareTab(tabId: number, address: string): Promise<void> {
+  const wantedRule = await tabRuleFor(address);
+  if (wantedRule !== "none") {
+    await setTabRule(tabId, wantedRule, ["allow"]);
   }
 }
 
 /** Bring a tab's rules in line with the page now in it. Taking stop rules off waits for the page. */
 async function followPage(tabId: number, address: string): Promise<void> {
-  await setTabRule(tabId, await tabRuleFor(address), true);
+  await setTabRule(tabId, await tabRuleFor(address), ["none"]);
 }
 
 /** Log a stop rule that could not be set; the everywhere rules still hold. */
@@ -220,13 +231,13 @@ async function syncAllRules(): Promise<void> {
     removeRuleIds: existingDynamicRules.map((rule) => rule.id),
     addRules: settings.stopIsOn ? everywhereRules(settings.allowedSites) : [],
   });
-  const existingSessionRules = await chrome.declarativeNetRequest.getSessionRules();
-  await chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: existingSessionRules.map((rule) => rule.id),
-  });
-  for (const tab of await chrome.tabs.query({})) {
-    if (tab.id !== undefined && tab.url !== undefined) {
-      await setTabRule(tab.id, await tabRuleFor(tab.url));
+  // Each tab's rules are changed in place, by the address it has now: a tab may be loading a page
+  // meanwhile, and the rule that page was just given must not be lost.
+  for (const { id: tabId } of await chrome.tabs.query({})) {
+    const address = tabId === undefined ? undefined : (await readTab(tabId))?.url;
+    if (tabId !== undefined && address !== undefined) {
+      const isMoving = settings.stopIsOn && leavingTabs.has(tabId);
+      await setTabRule(tabId, await tabRuleFor(address), isMoving ? ["none"] : []);
     }
   }
 }
@@ -449,9 +460,6 @@ chrome.webRequest.onErrorOccurred.addListener(
   { urls: [...ALL_MATCH_PATTERNS] },
 );
 
-/** Tabs on their way to another page, whose stop rules are the next page's to decide. */
-const leavingTabs = new Set<number>();
-
 /** Tabs loading a checkout page ahead of a click, which already sends while the page before shows. */
 const tabsPreparingCheckout = new Set<number>();
 
@@ -466,7 +474,7 @@ async function settleTabRule(tabId: number, documentId: string): Promise<void> {
   const isOrderPage = receipt?.documentId === documentId && hasPurchaseOnLastPage(receipt);
   const isStopNeeded = isOrderPage || leavingTabs.has(tabId) || tabsPreparingCheckout.has(tabId);
   if (address !== undefined) {
-    await setTabRule(tabId, await tabRuleFor(address), isStopNeeded);
+    await setTabRule(tabId, await tabRuleFor(address), isStopNeeded ? ["none"] : []);
   }
 }
 
@@ -475,19 +483,32 @@ chrome.webNavigation.onBeforeNavigate.addListener((details) => {
   // Not queued behind receipt work: the rule has to be in place before the page sends anything.
   // The page being left keeps its rule until the next one has loaded, for its last requests.
   if (details.frameId === 0) {
-    leavingTabs.add(tabId);
-    stopEarly(tabId, url).catch(logRuleError);
+    leavingTabs.set(tabId, (leavingTabs.get(tabId) ?? 0) + 1);
+    prepareTab(tabId, url).catch(logRuleError);
   } else if (details.documentLifecycle === "prerender" && details.parentFrameId === -1) {
     if (isCheckoutAddress(url)) {
       tabsPreparingCheckout.add(tabId);
     }
-    stopEarly(tabId, url).catch(logRuleError);
+    prepareTab(tabId, url).catch(logRuleError);
   }
 });
 
 chrome.webNavigation.onErrorOccurred.addListener((details) => {
   if (details.frameId === 0) {
-    leavingTabs.delete(details.tabId);
+    const { tabId } = details;
+    const navigationsLeft = (leavingTabs.get(tabId) ?? 1) - 1;
+    if (navigationsLeft > 0) {
+      leavingTabs.set(tabId, navigationsLeft);
+      return;
+    }
+    leavingTabs.delete(tabId);
+    // The tab stays where it was, a download for one, so the page it is on decides again.
+    inOrder(async () => {
+      const page = await chrome.webNavigation.getFrame({ tabId, frameId: 0 });
+      if (page != null && !leavingTabs.has(tabId)) {
+        await settleTabRule(tabId, page.documentId);
+      }
+    });
   }
 });
 
