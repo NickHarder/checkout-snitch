@@ -7,7 +7,7 @@
  * - `promo-trailer.mp4`: 30 seconds, 1920x1080, with music (`tools/promo-music.ts`, in A major),
  *   for the listing's YouTube video: an order page, and what four ad networks were told about it,
  *   slip by slip ("Four ad networks heard about it."); the subtract, which cuts the popup's Sent
- *   receipt in two and brings in the Stopped one; a past receipt; the eight trackers; the end card.
+ *   receipt in two and brings in the Stopped one; the note on the order page; a past receipt; the eight trackers; the end card.
  * - `promo-video.mp4`: 15 seconds, 1280x720, with music, for X and LinkedIn: the slips, the
  *   subtract, the end card.
  * - `promo-short.mp4`: the same 15 seconds upright, 1080x1920, for Shorts, Reels and TikTok.
@@ -25,7 +25,7 @@ import { join } from "node:path";
 
 import { NETWORK_NAMES } from "../src/network-names.ts";
 import { beatSeconds, type MusicPlan, promoMusicWav } from "./promo-music.ts";
-import { POPUP_CARD_PAIRS, takeShots } from "./promo-shots.ts";
+import { NOTE_ZOOM, POPUP_CARD_PAIRS, takeShots } from "./promo-shots.ts";
 import {
   cameraMovedIn,
   cornerIconHtml,
@@ -95,7 +95,7 @@ const SLIPS: ReadonlyArray<{ network: string; line: string }> = [
 ];
 
 /** The scenes, in order; a cut plays some of them. */
-const SCENE_NAMES = ["leak", "swap", "control", "networks", "close"] as const;
+const SCENE_NAMES = ["leak", "swap", "note", "control", "networks", "close"] as const;
 type SceneName = (typeof SCENE_NAMES)[number];
 
 /** A cut of the video: when each scene starts and ends, its stage, its size and its file. */
@@ -116,7 +116,8 @@ const TRAILER_CUT: Cut = {
   scale: 1.5,
   sceneSeconds: {
     leak: [0, 5],
-    swap: [5, 13],
+    swap: [5, 10],
+    note: [10, 13],
     control: [13, 19],
     networks: [19, 25],
     close: [25, 30],
@@ -140,6 +141,9 @@ const UPRIGHT_CUT: Cut = {
   sceneSeconds: SHORT_SCENES,
 };
 
+/** How long the swap scene's moments below need at the trailer's pace, in seconds. */
+const SWAP_SECONDS = 8;
+
 /** The swap scene's moments, in seconds from its start in the trailer. */
 const SWAP_MOMENTS = { subtract: 0.8, after: 1.4, sub: 3.4 } as const;
 
@@ -147,12 +151,17 @@ const SWAP_MOMENTS = { subtract: 0.8, after: 1.4, sub: 3.4 } as const;
 const FLY_IN_SECONDS = 0.5;
 const SLAM_SECONDS = 0.15;
 
+/** How close together a cut plays the swap scene's moments: as in the trailer, which moves on to the note, or closer. */
+function swapPaceOf(cut: Cut): number {
+  const [startSeconds, endSeconds] = cut.sceneSeconds.swap ?? [0, SWAP_SECONDS];
+  return cut.sceneSeconds.note === undefined ? (endSeconds - startSeconds) / SWAP_SECONDS : 1;
+}
+
 /** The music: A major, its parts on the trailer's cuts; F-sharp minor under the slips. */
 function musicPlanOf(cut: Cut): MusicPlan {
   const swap = cut.sceneSeconds.swap ?? [0, 0];
   const close = cut.sceneSeconds.close ?? [cut.totalSeconds, cut.totalSeconds];
-  const trailerSwap = TRAILER_CUT.sceneSeconds.swap ?? [0, 7];
-  const pace = (swap[1] - swap[0]) / (trailerSwap[1] - trailerSwap[0]);
+  const pace = swapPaceOf(cut);
   const subtractAt = swap[0] + SWAP_MOMENTS.subtract * pace;
   return {
     totalSeconds: cut.totalSeconds,
@@ -256,12 +265,19 @@ const ORDER_CROP = { x: 26, y: 152, width: 548, height: 344 } as const;
 const RECEIPT_CROP = { width: 592, height: 248 } as const;
 const RECEIPT_SCALE = 1.6;
 
+/** How large the trailer shows the note, against its size on the page, and where its button is in it. */
+const NOTE_SCALE = 2.6;
+const NOTE_BUTTON = { right: 16.4, bottom: 12.4, width: 97, height: 32 } as const;
+
 /** The stage for a layout: every scene, the corner icon. */
 function stageHtmlOf(layout: Layout, upright: boolean): string {
   const caption = (id: string, text: string, extraStyle = ""): string =>
     `<div class="at centered caption pop" id="${id}" style="top:${layout.captionTop}px;${extraStyle}">${text}</div>`;
   const pageScale = layout.page.width / ORDER_CROP.width;
   const strokeBox = cardsBox(layout, upright);
+  const noteSize = cssSizeOf(shots.note);
+  const noteWidth = (noteSize.width / NOTE_ZOOM) * NOTE_SCALE;
+  const noteHeight = (noteSize.height / NOTE_ZOOM) * NOTE_SCALE;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
   ${familyFontFaceCss(REPOSITORY_ROOT)}
   ${familyStageCss(layout.width, layout.height)}
@@ -292,10 +308,16 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
   ${
     upright
       ? ""
-      : `<div class="scene" id="control">
-    ${caption("control-caption", "Keep a receipt of every order.")}
+      : `<div class="scene" id="note">
+    ${caption("note-caption", "A small note tells you.")}
+    <div class="at pop" id="note-card" style="left:${(layout.width - noteWidth) / 2}px;top:210px;width:${noteWidth}px;height:${noteHeight}px;border-radius:${10 * NOTE_SCALE}px;overflow:hidden;box-shadow:0 24px 60px rgba(40, 36, 28, .2)"><img alt="" src="${dataAddressOf(shots.note, "image/png")}" style="width:${noteWidth}px">
+      <div class="at pop" id="note-press" style="right:${NOTE_BUTTON.right * NOTE_SCALE - 8}px;bottom:${NOTE_BUTTON.bottom * NOTE_SCALE - 8}px;width:${NOTE_BUTTON.width * NOTE_SCALE}px;height:${NOTE_BUTTON.height * NOTE_SCALE}px;box-sizing:content-box;border:8px solid ${BRIGHT_ACCENT_COLOR};border-radius:999px"></div></div>
+  </div>
+
+  <div class="scene" id="control">
+    ${caption("control-caption", "Look back for thirty days.")}
     <div class="at window pop" id="control-receipt" style="left:${(layout.width - RECEIPT_CROP.width * RECEIPT_SCALE) / 2}px;top:176px;width:${RECEIPT_CROP.width * RECEIPT_SCALE}px;height:${RECEIPT_CROP.height * RECEIPT_SCALE}px"><img id="control-receipt-picture" alt="" src="${dataAddressOf(shots.pastReceipt, "image/png")}" style="position:absolute;left:0;top:0;width:${RECEIPT_CROP.width * RECEIPT_SCALE}px"></div>
-    <div class="at centered sub pop" id="control-sub" style="top:${layout.subTop}px">Thirty days, in your browser. Forget any of them.</div>
+    <div class="at centered sub pop" id="control-sub" style="top:${layout.subTop}px">Past receipts stay in your browser. Forget any of them.</div>
   </div>
 
   <div class="scene" id="networks">
@@ -344,7 +366,10 @@ function animationsOf(cut: Cut): StageAnimation[] {
     const [startSeconds, endSeconds] = sceneTimes;
     const trailerTimes = TRAILER_CUT.sceneSeconds[sceneName] ?? sceneTimes;
     // A shorter cut plays a scene's moments closer together, in the same proportions.
-    const pace = (endSeconds - startSeconds) / (trailerTimes[1] - trailerTimes[0]);
+    const pace =
+      sceneName === "swap"
+        ? swapPaceOf(cut)
+        : (endSeconds - startSeconds) / (trailerTimes[1] - trailerTimes[0]);
     const at = (trailerOffsetSeconds: number): number => startSeconds + trailerOffsetSeconds * pace;
     animations.push(sceneShown(`#${sceneName}`, startSeconds, endSeconds, cut.totalSeconds));
     if (sceneName === "leak") {
@@ -370,10 +395,16 @@ function animationsOf(cut: Cut): StageAnimation[] {
       animations.push(slammedIn("#swap-caption", landsAt - SLAM_SECONDS));
       animations.push(poppedIn("#swap-sub", at(SWAP_MOMENTS.sub)));
       // Then the camera goes in a little, so the picture keeps moving while it is read.
-      const cameraStarts = at(SWAP_MOMENTS.sub) + 1;
+      const cameraStarts = at(SWAP_MOMENTS.sub) + (cut.sceneSeconds.note === undefined ? 1 : 0);
       animations.push(
         cameraMovedIn("#swap-camera", cameraStarts, cameraStarts + 1.6, { x: 50, y: 22 }, 1.06),
       );
+    }
+    if (sceneName === "note") {
+      animations.push(shownOnCut("#note-caption", startSeconds));
+      animations.push(poppedIn("#note-card", at(0.3), "translateY(80px) scale(.94)"));
+      // The button is pressed just before the cut to the receipt it opens.
+      animations.push(poppedIn("#note-press", at(2.3), "scale(1.25)"));
     }
     if (sceneName === "control") {
       animations.push(shownOnCut("#control-caption", startSeconds));

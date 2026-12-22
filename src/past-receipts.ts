@@ -74,17 +74,39 @@ export function pastReceiptsFrom(stored: unknown): PastReceipt[] {
   );
 }
 
+/**
+ * Return a newest-first list cut to 50, the oldest of the shop with the most going first: one site
+ * reporting made-up orders cannot push the others' receipts out.
+ */
+function cutToMost(receipts: readonly PastReceipt[]): PastReceipt[] {
+  const kept = [...receipts];
+  while (kept.length > MOST_PAST_RECEIPTS) {
+    const countBySite = new Map<string, number>();
+    for (const { site } of kept) {
+      countBySite.set(site, (countBySite.get(site) ?? 0) + 1);
+    }
+    const mostPerSite = Math.max(...countBySite.values());
+    kept.splice(
+      kept.findLastIndex(({ site }) => countBySite.get(site) === mostPerSite),
+      1,
+    );
+  }
+  return kept;
+}
+
 /** Return the list as it may be kept: newest first, none older than 30 days, at most 50. */
 export function keptPastReceipts(
   pastReceipts: readonly PastReceipt[],
   nowMilliseconds: number,
 ): PastReceipt[] {
-  return pastReceipts
-    .filter(
-      (receipt) => nowMilliseconds - receipt.timeMilliseconds <= PAST_RECEIPT_LIFETIME_MILLISECONDS,
-    )
-    .sort((first, second) => second.timeMilliseconds - first.timeMilliseconds)
-    .slice(0, MOST_PAST_RECEIPTS);
+  return cutToMost(
+    pastReceipts
+      .filter(
+        (receipt) =>
+          nowMilliseconds - receipt.timeMilliseconds <= PAST_RECEIPT_LIFETIME_MILLISECONDS,
+      )
+      .sort((first, second) => second.timeMilliseconds - first.timeMilliseconds),
+  );
 }
 
 /** Return the list with a new receipt put in, pruned. */

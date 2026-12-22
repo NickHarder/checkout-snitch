@@ -152,8 +152,8 @@ async function main(): Promise<void> {
     writeStoreImage(
       "screenshot-4-control.png",
       await screenshot(
-        "Keep a receipt of every order.",
-        "Kept thirty days in your browser. Forget one or all, with undo.",
+        "Look back for thirty days.",
+        "Past receipts stay in your browser. Forget one or all, with undo.",
         croppedPicture(
           dataAddressOf(shots.pastReceipt),
           592,

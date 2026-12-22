@@ -39,6 +39,7 @@ const cardList = popupElement("cards", HTMLUListElement);
 const emptyLine = popupElement("empty", HTMLParagraphElement);
 const allowRow = popupElement("allow-row", HTMLElement);
 const allowLabel = popupElement("allow-label", HTMLSpanElement);
+const allowNote = popupElement("allow-note", HTMLParagraphElement);
 const allowSwitch = popupElement("allow-switch", HTMLButtonElement);
 const noteSwitch = popupElement("note-switch", HTMLButtonElement);
 const saidLine = popupElement("said", HTMLParagraphElement);
@@ -104,6 +105,7 @@ async function draw(): Promise<void> {
   emptyLine.hidden = view.cards.length > 0;
   allowRow.hidden = !view.canAllowSite;
   allowLabel.textContent = `Allow ${view.site} to send`;
+  allowNote.textContent = view.allowNote;
   showSwitch(allowSwitch, view.isSiteAllowed);
   showSwitch(noteSwitch, view.showOrderNote);
 }

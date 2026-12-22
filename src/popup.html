@@ -91,7 +91,7 @@
         background: var(--ground);
       }
       html {
-        scroll-padding-bottom: 4rem;
+        scroll-padding-bottom: 6rem;
       }
       button {
         font: inherit;
@@ -226,8 +226,9 @@
       <section class="this-site" aria-label="This site" id="allow-row" hidden>
         <div class="switch-row quiet">
           <span id="allow-label">Allow this site to send</span>
-          <button type="button" role="switch" aria-checked="false" aria-labelledby="allow-label" id="allow-switch">Off</button>
+          <button type="button" role="switch" aria-checked="false" aria-labelledby="allow-label" id="allow-switch" aria-describedby="allow-note">Off</button>
         </div>
+        <p class="note" id="allow-note"></p>
       </section>
       <section aria-label="Order pages">
         <div class="switch-row quiet">

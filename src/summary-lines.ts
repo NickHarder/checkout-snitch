@@ -34,7 +34,7 @@ export function summaryLineElements(summary: NetworkSummary): HTMLSpanElement[] 
     : [
         lineElement("Stopped", "line part"),
         ...partElements(summary.lines),
-        lineElement("Sent", "line part"),
+        lineElement(summary.isSentWhileBrowsing ? "Sent while you browsed" : "Sent", "line part"),
         ...partElements(summary.sentLines),
       ];
 }

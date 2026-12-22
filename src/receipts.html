@@ -6,6 +6,15 @@
     <title>Past receipts · Checkout Snitch</title>
     <link rel="stylesheet" href="page-style.css" />
     <style>
+      /* Words in the accent: raspberry on cream; the bright pink is never used for words. */
+      :root {
+        --personal: #8e1f57;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --personal: var(--ink);
+        }
+      }
       .receipt {
         background: var(--card);
         border: 1px solid var(--hairline);
@@ -83,6 +92,10 @@
         overflow-wrap: anywhere;
       }
       .networks .headline {
+        font-weight: 600;
+      }
+      .networks .personal {
+        color: var(--personal);
         font-weight: 600;
       }
       .networks .part {
