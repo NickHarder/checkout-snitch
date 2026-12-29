@@ -29,6 +29,7 @@ import {
   type DeliveryStatus,
   hasPurchase,
   hasPurchaseOnLastPage,
+  openReceiptIdFrom,
   orderNoteText,
   receiptWithEntry,
   receiptWithStatus,
@@ -677,14 +678,10 @@ async function markTabsOpenedBefore(): Promise<void> {
 }
 
 chrome.runtime.onMessage.addListener((message: unknown, sender) => {
-  const request = message as { kind?: unknown; receiptId?: unknown };
-  if (
-    request.kind === "open-receipt" &&
-    typeof request.receiptId === "string" &&
-    sender.tab !== undefined
-  ) {
+  const receiptId = openReceiptIdFrom(message, sender.id, chrome.runtime.id);
+  if (receiptId !== undefined && sender.tab !== undefined) {
     void chrome.tabs.create({
-      url: chrome.runtime.getURL(`receipts.html#${encodeURIComponent(request.receiptId)}`),
+      url: chrome.runtime.getURL(`receipts.html#${encodeURIComponent(receiptId)}`),
       index: (sender.tab.index ?? 0) + 1,
     });
   }

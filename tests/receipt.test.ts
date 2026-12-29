@@ -23,6 +23,7 @@ import {
   MOST_ENTRIES_PER_TAB,
   moneyText,
   networkSummaries,
+  openReceiptIdFrom,
   orderNoteText,
   type ReceiptEntry,
   receiptWithEntry,
@@ -480,5 +481,71 @@ describe("what got through before the checkout", () => {
     ]) {
       expect(networkSummaries([stopped, cart, atCheckout])[0]?.isSentWhileBrowsing).toBe(false);
     }
+  });
+});
+
+describe("open-receipt message validation", () => {
+  const runtimeId = "checkout-snitch-extension-id";
+
+  it("returns undefined without throwing on null, undefined, primitive, or malformed messages", () => {
+    for (const badMessage of [
+      null,
+      undefined,
+      "open-receipt",
+      42,
+      true,
+      ["open-receipt", "42-1735432100000"],
+      {},
+      { kind: "other", receiptId: "42-1735432100000" },
+      { kind: "open-receipt" },
+      { kind: "open-receipt", receiptId: 123 },
+      { kind: "open-receipt", receiptId: null },
+    ]) {
+      expect(openReceiptIdFrom(badMessage, runtimeId, runtimeId)).toBeUndefined();
+    }
+  });
+
+  it("rejects messages whose sender id does not match this extension's runtime id", () => {
+    const validMessage = { kind: "open-receipt", receiptId: "42-1735432100000" };
+    expect(openReceiptIdFrom(validMessage, undefined, runtimeId)).toBeUndefined();
+    expect(openReceiptIdFrom(validMessage, "other-extension-id", runtimeId)).toBeUndefined();
+    expect(openReceiptIdFrom(validMessage, "", "")).toBeUndefined();
+  });
+
+  it("rejects empty, oversized, or unsafe receipt ids", () => {
+    for (const badId of [
+      "",
+      "a".repeat(129),
+      "../settings",
+      "42/1735432100000",
+      "42?tab=1",
+      "42#extra",
+      "42 1735432100000",
+      "42\n1735432100000",
+      "42\u00001735432100000",
+      "42\t1735432100000",
+      "<script>",
+    ]) {
+      expect(
+        openReceiptIdFrom({ kind: "open-receipt", receiptId: badId }, runtimeId, runtimeId),
+      ).toBeUndefined();
+    }
+  });
+
+  it("accepts valid open-receipt messages from this extension", () => {
+    const boundaryId = "a".repeat(128);
+    expect(
+      openReceiptIdFrom(
+        { kind: "open-receipt", receiptId: "42-1735432100000" },
+        runtimeId,
+        runtimeId,
+      ),
+    ).toBe("42-1735432100000");
+    expect(
+      openReceiptIdFrom({ kind: "open-receipt", receiptId: "p1_a.b-9" }, runtimeId, runtimeId),
+    ).toBe("p1_a.b-9");
+    expect(
+      openReceiptIdFrom({ kind: "open-receipt", receiptId: boundaryId }, runtimeId, runtimeId),
+    ).toBe(boundaryId);
   });
 });
