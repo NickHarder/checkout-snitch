@@ -453,3 +453,28 @@ export function orderNoteText(receipt: TabReceipt, isStoppingHere = true): strin
     ? `Your browser sent this order to ${networkCountWords(sent)}.`
     : `${stopper} ${networkCountWords(stopped)}. ${sent.length} still saw this order.`;
 }
+
+/** A saved receipt id: ASCII letters, digits, dots, underscores, or hyphens, 1 to 128 characters. */
+const SAFE_RECEIPT_ID = /^[A-Za-z0-9._-]{1,128}$/;
+
+/**
+ * Return the receipt id from a runtime message asking to open a receipt, or undefined when the
+ * sender is not this extension or the message or receipt id is malformed.
+ */
+export function openReceiptIdFrom(
+  message: unknown,
+  senderId: string | undefined,
+  runtimeId: string,
+): string | undefined {
+  if (runtimeId === "" || senderId !== runtimeId) {
+    return undefined;
+  }
+  if (typeof message !== "object" || message === null || Array.isArray(message)) {
+    return undefined;
+  }
+  const candidate = message as { kind?: unknown; receiptId?: unknown };
+  if (candidate.kind !== "open-receipt" || typeof candidate.receiptId !== "string") {
+    return undefined;
+  }
+  return SAFE_RECEIPT_ID.test(candidate.receiptId) ? candidate.receiptId : undefined;
+}
