@@ -1,6 +1,7 @@
 {
   "name": "checkout-snitch",
   "version": "0.2.3",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "A Chrome extension that shows what your checkout tells Meta, TikTok and Google, and stops it. Nothing leaves your browser.",
